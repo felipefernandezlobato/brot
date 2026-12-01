@@ -678,6 +678,45 @@ mismo 0,4%. Los tres quedan a multi ×2,80 y no ×3,0, pero **eso es anterior a
 este cambio**: la manteca subió un 7,5% el 23/10 (13.814 → 14.850) y los PVP no
 se han repreciado desde entonces.
 
+### El aceite de girasol de los panes bajó de 50 g a 15 g por lote (2026-12-01)
+
+Felipe: *"he cambiado el aceite de la masa de pan blanco de 50g a 15g, haz lo
+mismo para todos los panes que lleven aceite de girasol, ya que estamos usando
+menos de lo que ponía la receta"*. Masa Pan Blanco (25) **la cambió él a mano**;
+`scripts/bajar_aceite_girasol_panes.py` hizo las otras tres que seguían en
+0,05 litro: Masa Pan Negro (26), Masa Barra Blanca (47), Masa Barra Integral (48).
+
+Dos recetas con girasol se dejaron fuera a propósito:
+- **Masa de Pan Francés (50), 0,02 litro.** Es la fórmula que dio Felipe el
+  18/11 en porcentajes de panadero (2% sobre 1 kg de harina), nunca se horneó
+  — así que "estamos usando menos de lo que ponía la receta" no puede aplicarle
+  — y no estaba en 0,05, o sea que no había un "lo mismo" que hacerle. Queda
+  muy por encima del resto en proporción: **2% contra 0,125% del pan blanco y
+  0,3% de las barras**. Si algún día se hornea y se ve que lleva menos, ahí se
+  corrige.
+- **Ensaimada Amasada (17), 0,4 litro de girasol + 0,5 de oliva.** Bollería, no
+  pan, y a ese volumen el aceite cumple otra función.
+
+**El flat de 15 g no escala con el lote, y es lo pedido.** Pan Blanco y Pan
+Negro son lotes de 12 kg de harina; las barras, de 5 kg. Las cuatro tenían los
+mismos 50 g, así que bajarlas todas a 15 mantiene la relación que ya había — no
+la inventa el script. Como las tres partían de 0,05, "poner 15" y "multiplicar
+por 0,3" dan el mismo número.
+
+**La historia no se tocó, a propósito.** Cambiar una línea de receta solo afecta
+a las producciones FUTURAS: las pasadas ya escribieron su `MovimientoStock`. O
+sea que el ledger del aceite arrastra ~35 g de más por cada lote de pan hecho
+desde agosto (~1 L, unos $4.000). No se corrige: la materia prima se re-ancla
+sola en el próximo conteo manual, y reescribir 30+ movimientos históricos para
+recuperar un litro de aceite es justo la cirugía que este archivo documenta como
+destructiva.
+
+Efecto en costos (~$140 por lote): Pan Integral 1kg 851,76 → 844,75; Barra
+Blanca 350g 189,80 → 183,96; Barra Integral 350g 289,80 → 283,96; Pan Integral
+0.5kg 473,20 → 469,31. **Los multi se van ligeramente por encima de ×3** (3,02
+a 3,10; Barra Blanca es el que más se mueve) y **no se reprecia** — nadie lo
+pidió, y el error va del lado seguro.
+
 ### Correcting a past manual stock count (added 2026-08-21)
 `PUT /api/inventario/{id}` (new) and `PUT /api/congelados/{id}` (existed, was ledger-blind before) let a person fix a mistyped quantity, a kg/g mix-up, or a wrong date on an existing manual count row.
 
@@ -1120,11 +1159,17 @@ Felipe pasó la fórmula en porcentajes de panadero sobre 1 kg de harina — agu
 - **Receta 50 "Masa de Pan Francés"**: subreceta, `porciones_por_lote=1`, `unidad_rendimiento="u"`, categoría Panes. Lote = 1.565 g de masa y **$981,33** (la harina es el 82%; el agua $0 porque es de canilla). No lleva Masa Madre, a diferencia de los otros panes — es pan francés, no de masa madre.
 - Nace marcada `es_subreceta=True`, que es lo que este archivo ya anota como defecto en Masa Barra Blanca/Integral, Masa de Pan Lomo y Masa de Pizza: sin la marca aparecen en Escandallos como si fueran vendibles.
 - **El lote guardado es la fórmula, no el amasado.** Amasar 8 kg de harina son 8 lotes. El costo por pan sale idéntico.
-- **Receta 49 "Pan Francés"**: `porciones_por_lote=52`, una línea de 1 u de la receta 50, **costo/u $18,87 y PVP $60** (×3 redondeado a 10 — el multi muestra 3,18× porque el redondeo sube de 56,6 a 60). Mismo patrón que Pizza/Pan Lomo/Focaccia: el terminado referencia UN lote de su masa.
-- **Las 52 salen de dividir, no de contar.** Felipe dio el peso de la pieza (30 g) el 01/12, nunca el conteo: 1.565 ÷ 30 = 52,17, o sea 52 bollitos y ~5 g de recorte. CLAUDE.md ya anota un caso donde derivar un rinde de un peso salió mal (el "36" del pan, que alguien intentó mover a 40), pero allí la premisa era inventada y acá el peso lo dio él.
-  - **Lo que hace tolerable la derivación es que el PVP no se mueve en el rango plausible**: 48 bollitos → 61,3 → 60; 50 → 58,9 → 60; 54 → 54,5 → 50. Entre 48 y 54 el precio es 60 y solo cambia el costo/u. Si el banco dice 50 no hay que repreciar; por debajo de 48 o por encima de 54, sí.
-- **Trampa al leer `/competencia`: los dos precios de la 49 son POR KILO de masa** (BRUTO 1.800, Granadino 4.000), no por unidad, así que **la tabla ya muestra un PVP por unidad al lado de dos precios por kilo** y la comparación directa no significa nada. La válida es por kilo: nuestro costo es $627/kg y a $60 el bollito facturamos ~$1.993/kg, o sea apenas por encima de BRUTO y menos de la mitad de Granadino. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
-- Todavía no tiene `ProductoCongelado` ni entrada de catálogo, así que **no se puede producir ni vender** aunque la receta ya esté costeada. Las dos cosas hacen falta antes del primer horneado; recordar que ni `ProductoCongeladoCreate` ni `ProductoCatalogoCreate` exponen `receta_id` (ver los gotchas de más arriba).
+- **Receta 49 "Pan Francés"**: una línea de 1 u de la receta 50 (mismo patrón que Pizza/Pan Lomo/Focaccia), `porciones_por_lote=1.4085`, **costo $696,72/kg y PVP $2.090/kg** a ×3. La cadena se montó el 01/12 con `scripts/cargar_rinde_pan_frances.py` (el rinde) y `scripts/montar_cadena_pan_frances.py` (congelados 51/52 + catálogo 28 "Pan Francés 1 kg").
+
+**SE CUENTA EN KILOS, NO EN BOLLITOS, Y ESO NO ES UNA PREFERENCIA SINO UNA RESTRICCIÓN.** `deducir_congelado_por_catalogo` pasa la cantidad del pedido tal cual a `deducir_congelado_fifo`: **no convierte unidades en ningún punto**. Un catálogo que venda "1 kg" contra un congelado contado en bollitos descuenta 3 bollitos por un pedido de 3 kg — 37× de menos, en silencio. Así que receta, `ProductoCongelado` y `ProductoCatalogo` **comparten unidad obligatoriamente**, y Felipe eligió el kilo porque es como se vende el pan francés (01/12).
+- Esto generaliza más allá del Pan Francés: **cualquier producto nuevo que se venda por peso tiene el mismo problema**. El precedente de la Focaccia (peso en el nombre, unidad = la bandeja física) funciona porque allí la unidad vendida SÍ es un objeto discreto; cuando no lo es, hay que contar el stock en la unidad de venta.
+- `unidad="kg"` en el congelado 52 es el primer producto que no está en `"u"`. Es seguro: `ProductoCongelado.unidad` solo se estampa como etiqueta en `MovimientoStock.unidad`, no entra en ninguna conversión.
+- Los bollitos siguen existiendo en el banco — 52 de 30 g por lote, 27 g cocidos, ~37 por kilo — pero el sistema ya no los cuenta. Quedan anotados en las notas de la receta y en la descripción del catálogo.
+
+**El 10% de pérdida en horno es PROVISIONAL y está en el camino crítico del precio.** Felipe lo dio el 01/12 ("por ahora, ya lo mediremos bien"); nadie pesó una hornada. 10% es típico de un pan grande, pero un bollito de 30 g tiene mucha más corteza por gramo y suele irse a 18-20% — a 20% el costo sería $783,81/kg y el PVP $2.350. Cuando se pese, **`porciones_por_lote`, el PVP y el `cantidad_por_padre` del congelado 52 se mueven JUNTOS**: son el mismo número.
+
+- **Trampa al leer `/competencia`: los dos precios de la 49 son por kilo de MASA** (BRUTO 1.800, Granadino 4.000) y el nuestro es por kilo de **pan horneado**, así que la tabla los muestra lado a lado sin ser la misma base. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
+- Quedó `disponible=True`, o sea **visible en el portal del cliente a $2.090 con stock cero**, y el stock se irá a negativo si alguien pide antes del primer horneado (permitido a propósito, ver la sección de stock negativo).
 
 ### Las notas de competencia eran INVISIBLES, y ahora son notas al pie numeradas (2026-10-21)
 `PrecioCompetencia.notas` se podía escribir al cargar un precio y `/competencia` **no lo mostraba en ningún sitio**. O sea que todas las salvedades de comparabilidad —que son la mitad del valor de esa tabla— vivían en un campo que nadie leía: que el Pan Bollito se vende por kilo de masa y no por unidad, que el medio kilo de BRUTO es mostrador mientras el resto es mayorista, que el "integral" de LE MAISON es pan de salvado. Dos números en la misma fila parecían equivalentes sin serlo, y la conclusión que saca uno de eso es "puedo triplicar el precio".
