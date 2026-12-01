@@ -453,6 +453,7 @@ A new `TareaProduccion` MUST have `cantidad_planificada` set or the day-view qua
 Same two-stage masa→terminado chain as Focaccia, but produced as-needed rather than on a fixed weekly day, so there is deliberately no `TareaProduccion` row for either — production is logged directly as an "extra" `RegistroProduccion` (`tarea_id=None`, `titulo_extra` set to the product name, `receta_id`/`producto_congelado_id` set to the masa or terminado stage being logged).
 - **Renamed 2026-09-29** (see "Recipe names follow the product" below): Receta 7 "Pizza 350g" → **"Masa de Pizza"**, Receta 44 "Formar y Cocinar Pizza" → **"Pizza"**, Receta 46 "Formar y Cocinar Pan Lomo" → **"Pan Lomo"**. Ids unchanged; the old names appear below and in `seed.py`/`scripts/` for historical reference.
 - Pizza: Receta 7 "Pizza 350g" (masa, `porciones_por_lote=1`) → Receta 44 "Formar y Cocinar Pizza" (terminado, `porciones_por_lote=20`, references Receta 7 as a `subreceta_id` line). ProductoCongelado 46 "Masa de Pizza" (`nivel="masa"`, `receta_id=7`) → ProductoCongelado 20 "Pizza Cocinado" (`nivel="terminado"`, `receta_id=44`, `producto_padre_id=46`, `cantidad_por_padre=20`). Batch: 300g Semolín, 3700g Harina 00 Pizza, 20g Levadura, 110g Sal, 2.6L Agua, 0.15L Aceite Oliva, 0.05L Tomate.
+  - **Desde el 2026-12-01 hay DOS tamaños** y los nombres de arriba cambiaron: la 44 es "Pizza Chica 350g" y el congelado 20 "Pizza Chica Cocinado". Ver la sección "La Pizza se partió en dos tamaños" más abajo.
 - Pan Lomo: identical batch minus the Tomate line. Receta 45 "Masa de Pan Lomo" (masa) → Receta 46 "Formar y Cocinar Pan Lomo" (terminado, `porciones_por_lote=27`, `precio_venta=875`). ProductoCongelado 47 "Masa de Pan Lomo" (masa) → ProductoCongelado 48 "Pan Lomo Cocinado" (terminado, `producto_padre_id=47`, `cantidad_por_padre=27` — yield differs from Pizza's 20).
 - Pan Lomo was set up with no production history logged yet (Felipe: "fue antes de que tuviéramos el sistema") — only a 1u `dañado` merma (2026-09-03) and two manual counts (9u @ 2026-08-13, 8u @ 2026-09-03) exist. Calculado will show as a discrepancy against both counts until real production gets logged; this is expected, not a bug.
 - **Gotcha: `ProductoCongeladoCreate`/`ProductoCongeladoUpdate` (`schemas.py`) do not expose `receta_id`/`nivel`/`producto_padre_id`/`cantidad_por_padre` at all** — `POST`/`PUT /api/congelados/productos` cannot set up a new masa→terminado chain. There is no dedicated endpoint for it either. Setting these fields means constructing `ProductoCongelado` rows directly via the SQLAlchemy model (a plain `db.add()`/`commit()`, mirroring the shape of existing rows) rather than through the API. This is catalog/config data, not the append-only ledger — it does NOT fall under the "never hand-edit `MovimientoStock`/`StockCongelado`" rule above, which is specifically about stock *movements*, not product/recipe catalog rows.
@@ -1170,6 +1171,63 @@ Felipe pasó la fórmula en porcentajes de panadero sobre 1 kg de harina — agu
 
 - **Trampa al leer `/competencia`: los dos precios de la 49 son por kilo de MASA** (BRUTO 1.800, Granadino 4.000) y el nuestro es por kilo de **pan horneado**, así que la tabla los muestra lado a lado sin ser la misma base. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
 - Quedó `disponible=True`, o sea **visible en el portal del cliente a $2.090 con stock cero**, y el stock se irá a negativo si alguien pide antes del primer horneado (permitido a propósito, ver la sección de stock negativo).
+
+### La Pizza se partió en dos tamaños (2026-12-01)
+
+Las pizzas que van a Salvador Market desde el 29/11 son de **500 g**, no de
+350. `scripts/crear_pizza_grande.py` dejó las dos como productos separados:
+
+| | Receta | Porciones | Costo/u | PVP | Congelado | Catálogo |
+|---|---|---|---|---|---|---|
+| Chica | 44 "Pizza Chica 350g" | 20 (344 g) | $335,46 | $1.010 | 20 | 20 |
+| Grande | 51 "Pizza Grande 500g" | 13 (529 g) | $516,09 | $1.550 | 53 | 29 "Pizza Grande 30cm 500g" |
+
+**El rinde de 13 no es un redondeo, es el número que produce el precio que dio
+Felipe.** El lote son 6.880 g de masa (todo menos el litro de Tomate, que es
+salsa por encima y no va en el bollo). 6.880 ÷ 500 = 13,76; con **14** el costo
+da $479,23 y ×3 sale **$1.440**, que no es lo que él pasó. Con **13** da
+$516,09 y ×3 redondeado sale **$1.550 clavado**. O sea que su cuenta es 13
+pizzas de 529 g — los 500 nominales más el recorte. Confirmado antes de
+escribir; si alguien "corrige" el 13 a 14, el precio deja de cuadrar con el
+costo.
+
+Se renombraron las tres capas a la vez (receta, congelado y catálogo) porque la
+"Pizza" que existía ES la chica. Renombrar el catálogo cambia cómo se ven los
+pedidos VIEJOS, pero no lo que cobraron: `precio_unitario_snapshot` y `subtotal`
+están congelados por línea. Mismo movimiento y mismo motivo que "Focaccia 1kg" →
+"Focaccia 1 bandeja 3kg" el 20/10: `/entregas` muestra ÚNICAMENTE el nombre, así
+que "Pizza" a secas no le dice al que arma el pedido cuál de las dos es.
+
+**Las dos quedan en categoría "Masas", que está mal y se dejó así a propósito.**
+El congelado 20 y el catálogo 20 ya estaban ahí (el portal las agrupa junto a
+Masa Croissant); parece un error viejo, pero moverlas cambia de sitio un producto
+en el portal del cliente y Felipe no lo pidió. La grande se creó en "Masas"
+también: tenerlas las dos en el grupo equivocado es mejor que tenerlas separadas.
+
+### Pan de Molde 1kg, blanco e integral (2026-12-01)
+
+Mismo pan, distinto formato: `scripts/crear_pan_de_molde.py` creó dos cadenas
+completas que cuelgan de las masas que ya existían.
+
+| | Receta | Masa | Costo/u | PVP | Congelado | Catálogo |
+|---|---|---|---|---|---|---|
+| Blanco | 52 | Masa Pan Blanco (25) | $524,75 | $1.590 | 54 | 30 |
+| Integral | 53 | Masa Pan Negro (26) | $844,75 | $2.550 | 55 | 31 |
+
+**Son dos productos y no uno** porque "la masa de pan blanco o negro" son dos
+masas con costos distintos, y sus panes de 1 kg valen $1.590 y $2.550: un único
+"Pan de Molde 1kg" habría tenido que elegir uno de los dos precios.
+
+**El costo sale idéntico al del pan redondo y eso es correcto**, no un error de
+copia: cada receta es 1 u de su masa repartida en 20 porciones, exactamente
+igual que "Pan Blanco 1kg" (4) y "Pan Integral 1kg" (6). Es el mismo kilo de la
+misma masa; solo cambia el molde.
+
+El patrón de **varios terminados colgando de una misma masa** ya existía — Masa
+Pan Blanco alimenta al de 1 kg y al de 500 g, cada uno con su
+`cantidad_por_padre` — así que el molde es un tercer hermano, no una estructura
+nueva. `deducir_congelado_por_catalogo` resuelve por `receta_id`, y cada
+terminado tiene el suyo, así que la rama no lo confunde.
 
 ### Las notas de competencia eran INVISIBLES, y ahora son notas al pie numeradas (2026-10-21)
 `PrecioCompetencia.notas` se podía escribir al cargar un precio y `/competencia` **no lo mostraba en ningún sitio**. O sea que todas las salvedades de comparabilidad —que son la mitad del valor de esa tabla— vivían en un campo que nadie leía: que el Pan Bollito se vende por kilo de masa y no por unidad, que el medio kilo de BRUTO es mostrador mientras el resto es mayorista, que el "integral" de LE MAISON es pan de salvado. Dos números en la misma fila parecían equivalentes sin serlo, y la conclusión que saca uno de eso es "puedo triplicar el precio".
