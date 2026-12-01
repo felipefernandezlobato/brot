@@ -1204,6 +1204,50 @@ Masa Croissant); parece un error viejo, pero moverlas cambia de sitio un product
 en el portal del cliente y Felipe no lo pidió. La grande se creó en "Masas"
 también: tenerlas las dos en el grupo equivocado es mejor que tenerlas separadas.
 
+### Editar las líneas de un pedido del portal ya entregado (2026-12-01)
+
+**No hay endpoint para esto.** Un `PedidoCliente` solo admite cambiar estado y
+borrarse entero; `PedidoClienteUpdate` existe en `schemas.py` pero **no lo
+importa nadie, es código muerto**. Así que corregir una cantidad mal tipeada en
+un pedido ya entregado es un script, y tiene una trampa de orden: editar la
+línea a secas deja el descuento viejo en el ledger **para siempre**, porque la
+reversión trabaja desde los movimientos, no desde las líneas. Si se borra la
+línea primero, ya no hay forma de devolver su stock.
+
+El camino sancionado es el que usa `update_entrega` para las B2B: **revertir →
+editar → reaplicar**, pasando por `aplicar_cambio_estado_portal` en las dos
+direcciones (a un estado intermedio como `listo` y de vuelta a `entregado`).
+`_aplicar_pedido_portal` lee `pedido.lineas` en el momento de correr, así que el
+reapply usa las cantidades nuevas. Hay que recalcular a mano `linea.subtotal` y
+`pedido.total` — son columnas guardadas y nada las recomputa — y `total`
+**incluye el recargo express**, así que es `suma(subtotales) + recargo_monto`.
+`costo_unitario_snapshot` se conserva y está bien que así sea: es costo por
+unidad, no depende de la cantidad.
+
+**El riesgo no está en la línea que se corrige, está en todas las demás.**
+Revertir un pedido lo revierte ENTERO. Antes de tocar nada hay que comprobar,
+para CADA producto del pedido, que no tenga un conteo físico posterior a su
+`fecha_entrega`: si lo tiene, `_restaurar_lotes` reactiva un lote que el conteo
+ya había barrido y la estantería se mueve sola — la familia del incidente del
+13/10. Y que todas las líneas resuelvan a un terminado, o el reapply corta con
+un 422 a mitad de camino. Ojo al escribir ese chequeo: **Ensaimadas y Sacramento
+no resuelven por `receta_id` directo** sino por `_unico_terminado_descendiente`,
+así que un chequeo ingenuo los reporta como rotos cuando están bien.
+
+**Verificar por saldo no alcanza, pero es la verificación correcta igual.**
+`scripts/corregir_bandas_olula.py` (14 y 18/11, Bandas de Olula: 19 → 7 y 7 → 0)
+snapshotea la tabla `stock_congelado` entera y exige, dentro de la transacción,
+que el producto corregido se mueva lo predicho y que ningún otro se mueva —
+rollback si no. Pasó, y la comprobación independiente contra el snapshot
+confirmó que **de toda la base solo cambió un producto**. Pero se tocaron 12
+lotes: los lotes negativos sintéticos previos volvieron a 0 y se crearon otros
+equivalentes, y en Cinnamon Roll y Sacramento el faltante **se movió de un lote
+negativo a un lote de producción real** fechado el mismo día de la entrega, que
+el primer pase no podía ver porque se cargó después. Saldo idéntico, lotes
+distintos: es el "only the lot picture changes, the total stays correct" que
+este archivo ya anota para las entregas re-fechadas. Si hace falta que los lotes
+tampoco se muevan, el saldo no lo detecta.
+
 ### Pan de Molde 1kg, blanco e integral (2026-12-01)
 
 Mismo pan, distinto formato: `scripts/crear_pan_de_molde.py` creó dos cadenas
