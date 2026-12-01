@@ -478,7 +478,7 @@ Felipe prices off `costo/u × multiplicador`, then rounds to the nearest ten —
 
 **Estado medido el 2026-10-20: TODO está a ×3,0, y los 22 productos del catálogo coinciden al peso con el PVP de su receta.** Los cuatro panes de molde (Pan Blanco 0.5/1kg, Pan Integral 0.5/1kg) estaban a ×2,5 el 2026-09-29 y ahora están a 2,99-3,01 — o sea que la subida del pan se aplicó, incluido el mayor costo de la harina integral del 2026-10-15 (Pan Integral 1kg: PVP 2.550 sobre costo 851,76). La nota anterior decía ×2,5 para esos cuatro y ya no era cierta; si hace falta repreciar, el multiplicador vigente es ×3,0 para todo.
 - **La única excepción es Cinnamon Roll**, a 1.000 manual (multi 29×) por el motivo de la sección siguiente. No aplicarle el multiplicador.
-- Verificar el catálogo contra las recetas **hay que hacerlo por NOMBRE, y no coinciden**: `ProductoCatalogoOut` no expone `receta_id` (ver el gotcha más arriba), así que no se puede emparejar por id a través de la API. Y los nombres difieren en 12 de 22 — "Medialunas"/"Medialuna", "Pan 1kg Blanco"/"Pan Blanco 1kg", "Barra Negra"/"Barra Integral 350g", "Pan NY"/"NY Roll", "Banda"/"Banda de Manzana", "Cremadet"/"Cremadets", "Pan de Choco"/"Pan de Choco Cocinado", "Focaccia 1 bandeja 3kg"/"Focaccia". Un emparejado ingenuo por nombre reporta 12 falsos "sin receta".
+- Verificar el catálogo contra las recetas **hay que hacerlo por NOMBRE, y no coinciden**: `ProductoCatalogoOut` no expone `receta_id` (ver el gotcha más arriba), así que no se puede emparejar por id a través de la API. Y los nombres difieren en 12 de 22 — "Medialunas"/"Medialuna", "Pan 1kg Blanco"/"Pan Blanco 1kg", "Barra Negra"/"Barra Integral 350g", "Pan NY"/"NY Roll", "Banda"/"Banda de Manzana", "Cremadet"/"Cremadets", "Pan de Chocolate"/"Pan de Chocolate Cocinado", "Focaccia 1 bandeja 3kg"/"Focaccia". Un emparejado ingenuo por nombre reporta 12 falsos "sin receta".
 - ~~"Focaccia 1kg"~~ → **renombrada a "Focaccia 1 bandeja 3kg" el 2026-10-20.** El catálogo la llamaba "1kg" y cobraba 14.160, que es el precio por BANDEJA de 70×40 (la receta son 3 bandejas por lote a 4.720 cada una). Como un kilo de Pan Blanco son 1.590, el nombre hacía parecer que una focaccia valía nueve kilos de pan — y no: la bandeja pesa unos 3 kg, así que por kilo sale ~4.640, unas 3 veces el pan, que es lo razonable para una focaccia. **El precio siempre estuvo bien; el que mentía era el nombre.** El riesgo real era de pedido: en el pedido de prueba del 2026-10-19 salió "10 x Focaccia 1kg = 141.600", que son 10 bandejas (~30 kg) y no 10 kg.
   - **Los 3 kg son de MASA**, calculados sumando el lote de la receta (9.148 g ÷ 3 bandejas = 3.049 g). Cocida pesa algo menos, porque pierde agua. Nadie ha pesado una bandeja horneada; si se pesa y difiere, es un `PUT /api/admin/catalogo/27` y ya.
   - El peso va en el NOMBRE y no solo en la descripción porque la pantalla interna de `/entregas` muestra únicamente el nombre; la descripción la ve solo el cliente en el portal (`cliente/page.tsx` la renderiza, `entregas/page.tsx` no).
@@ -496,6 +496,7 @@ Cost flows through: Masa (ingredients) → Baston (sub-recipe = masa) → Termin
 - Pan products share masa proportionally by weight (0.6154 for 1kg, 0.3846 for 0.5kg).
 - Barras (Blanca/Integral) have direct ingredient lines plus one subreceta line (Masa Madre).
 - **Product names should match across every stage of a chain** (renamed 2026-09-10): the `crudo` stage of the Pan de Choco chain was named "Napolitana Cruda" while its `terminado` was "Pan de Choco Cocinado" — same product, inconsistent name at each step made the chain (`/escandallos/[id]`'s "Cadena de produccion completa") harder to read. Renamed the crudo `ProductoCongelado` to "Pan de Choco Crudo" (plain `nombre` update, no chain/receta_id change). The underlying `Receta`/`ProductoCongelado` ids and the recipe's own name ("Napolitana", the terminado's recipe) were deliberately left alone — only the crudo *product* name changed.
+  - **"Choco" → "Chocolate" en toda la cadena el 2026-12-01** (Felipe: "más profesional"). Pidió el cambio solo para lo que ve el cliente, pero se renombraron las cuatro filas — Receta 12, congelados 37 y 8, catálogo 8 — justamente por esta regla: dejar al cliente viendo "Pan de Chocolate" mientras `/entregas` dice "Pan de Choco Cocinado" es la misma deriva que motivó el rename de 2026-09-10. Comprobado antes de tocar que ningún código busca ese nombre (`grep` sobre `backend/app` y `frontend/src` sin resultados). `scripts/ajustes_catalogo_cliente_0112.py`.
 
 ### Movement Descriptions
 All movement tables show context via `referencia_origen`, resolved by `describir_referencia()` (`services/produccion_registro.py`):
@@ -1170,7 +1171,7 @@ Felipe pasó la fórmula en porcentajes de panadero sobre 1 kg de harina — agu
 **El 10% de pérdida en horno es PROVISIONAL y está en el camino crítico del precio.** Felipe lo dio el 01/12 ("por ahora, ya lo mediremos bien"); nadie pesó una hornada. 10% es típico de un pan grande, pero un bollito de 30 g tiene mucha más corteza por gramo y suele irse a 18-20% — a 20% el costo sería $783,81/kg y el PVP $2.350. Cuando se pese, **`porciones_por_lote`, el PVP y el `cantidad_por_padre` del congelado 52 se mueven JUNTOS**: son el mismo número.
 
 - **Trampa al leer `/competencia`: los dos precios de la 49 son por kilo de MASA** (BRUTO 1.800, Granadino 4.000) y el nuestro es por kilo de **pan horneado**, así que la tabla los muestra lado a lado sin ser la misma base. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
-- Quedó `disponible=True`, o sea **visible en el portal del cliente a $2.090 con stock cero**, y el stock se irá a negativo si alguien pide antes del primer horneado (permitido a propósito, ver la sección de stock negativo).
+- **Está `disponible=False`, o sea escondido del portal** — Felipe lo pidió el 01/12, "todavía no lo tenemos". Escondido y no borrado: receta, congelado y catálogo quedan montados y se enciende con el toggle el día que lo horneen. Hasta entonces no puede entrar en un pedido, así que su stock tampoco se va a ir a negativo.
 
 ### La Pizza se partió en dos tamaños (2026-12-01)
 
@@ -1197,6 +1198,16 @@ pedidos VIEJOS, pero no lo que cobraron: `precio_unitario_snapshot` y `subtotal`
 están congelados por línea. Mismo movimiento y mismo motivo que "Focaccia 1kg" →
 "Focaccia 1 bandeja 3kg" el 20/10: `/entregas` muestra ÚNICAMENTE el nombre, así
 que "Pizza" a secas no le dice al que arma el pedido cuál de las dos es.
+
+**`ProductoCatalogo.descripcion` es texto para el CLIENTE y para nadie más.** Lo
+renderiza solo `cliente/page.tsx`; `entregas/page.tsx` muestra únicamente el
+nombre, así que nadie del obrador lo lee nunca. La descripción de la Pizza
+Grande nació diciendo "Pizza de 30 cm, 500 g de masa. 13 por lote." y Felipe la
+señaló el mismo día: el rinde por lote es dato de producción y el resto ya está
+en el nombre del producto. Vaciada. **Al escribir una descripción, la pregunta
+es "¿esto le sirve a quien compra?"** — si es rendimiento, merma, peso de masa
+cruda o cualquier cosa que solo importa adentro, no va. 24 de las 29 entradas
+del catálogo no tienen descripción: tenerla es la excepción, no la norma.
 
 **Las dos quedan en categoría "Masas", que está mal y se dejó así a propósito.**
 El congelado 20 y el catálogo 20 ya estaban ahí (el portal las agrupa junto a
