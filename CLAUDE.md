@@ -99,213 +99,66 @@ files. New Reason has no such problem (all five weights upright).
 
 ## Authentication
 
-### Employee Auth (Pattern B — PIN login with roles)
-- Staff picks name from a grid, enters 4-digit PIN
-- PIN hashed with bcrypt, stored in DB
-- JWT token (HS256) with 30-day expiry
-- Two roles: `admin` (full access) and `staff` (restricted)
-- Default admin user seeded on first run: name="Admin", PIN="0000"
-- Token stored in `localStorage` key: `brot_token`
+### Employee Auth (Pattern B — PIN login con roles)
+Grilla de nombres → PIN de 4 dígitos (bcrypt), JWT HS256 de 30 días en
+`localStorage.brot_token`. Roles `admin` / `staff`. Admin sembrado al arrancar:
+name="Admin", PIN="0000".
 
-### Role-Based Access Control (RBAC)
-- **Admin:** Full access to all modules, all CRUD operations, all views
-- **Staff:** Restricted access — exact permissions TBD (will be configured after app is built)
-- **Implementation:** Build a configurable permission system so staff access can be toggled per module/action without code changes
-- **Permission model:** `Permission` table with `role`, `module`, `action` (view/create/edit/delete) columns
-- **Frontend:** `usePermission(module, action)` hook that checks the current user's role against allowed permissions. Hide/disable UI elements the user can't access.
-- **Backend:** `require_permission(module, action)` FastAPI dependency that checks role permissions on each endpoint. Returns 403 if denied.
-- **Admin settings page:** UI for admin to configure which modules/actions staff can access
+### RBAC
+Tabla `Permission` (`role`, `module`, `action` ∈ view/create/edit/delete),
+configurable desde `/admin` sin tocar código. Backend: dependencia
+`require_permission(module, action)` → 403. Frontend: `usePermission(module, action)`
+(`lib/permissions.ts`) y `<PermissionGate module= action=>`.
 
 ### Customer Auth (Email + Password)
-- Customers register with email + password
-- Password hashed with bcrypt
-- JWT token (HS256) with 30-day expiry
-- Customer-specific views: product catalog, order placement, order history
-- Token stored in `localStorage` key: `brot_customer_token`
-- Separate login page from employee login (`/cliente/login`)
+Email + contraseña (bcrypt), JWT de 30 días en `localStorage.brot_customer_token`,
+login aparte en `/cliente/login`. **Autentica contra `ClienteB2B`; no existe un modelo
+`Cliente`** — el usuario del portal y el cliente de reparto son el mismo registro. La
+migración `b1e4f5a2c890` (2026-08-13) unificó los dos conceptos y el modelo `Cliente`
+quedó huérfano en `models.py` hasta que se borró el 2026-10-16.
+`ClienteB2B.password_hash` es nullable y el login filtra `isnot(None)`, así que un
+cliente de reparto sin contraseña simplemente no tiene acceso al portal. Ver "Un
+cliente que ya existe y se registra solo..." más abajo.
 
-### View Routing
-- Employee routes: `/` (dashboard), `/stock`, `/produccion`, `/escandallos`, `/pedidos`, `/mermas`, `/protocolos`, `/admin/*`
-- Customer routes: `/cliente/` (catalog), `/cliente/pedidos` (my orders), `/cliente/login`
-- `AuthGuard` checks token type and redirects to correct login page
+`AuthGuard` mira el tipo de token y redirige al login que toca.
 
 ---
 
-## Modules (11 total)
+## Módulos
 
-### 1. Stock Materia Prima / Ingredientes
-Raw material and ingredient inventory management.
+Once módulos sobre un único obrador. Esta tabla es solo el mapa; el detalle de cada uno
+está en su código y en las notas de abajo.
 
-**Features:**
-- CRUD for ingredients with categories
-- Dual-unit system: purchase unit (how you buy) vs. use unit (how recipes consume)
-- Current stock levels with location tracking (almacén, cámara fría, obrador)
-- Stock snapshots: periodic inventory counts
-- Stock alerts: ingredients below minimum level
-- Par level calculation based on consumption patterns
+| # | Módulo | Ruta | Núcleo |
+|---|---|---|---|
+| 1 | Stock Materia Prima | `/stock` | `Ingrediente` + `InventarioRegistro`. Doble unidad: compra (como se compra) vs uso (como la consume la receta) |
+| 2 | Stock Congelado | `/congelados` | `ProductoCongelado` + lotes `StockCongelado`, FIFO y vencimiento |
+| 3 | Mermas | `/mermas` | Por ingrediente o producto; motivo `caducado`/`dañado`/`produccion`/`otro`; costo congelado al registrar |
+| 4 | Calendario Producción | `/produccion` | `TareaProduccion` (plan semanal, días 1-6) + `RegistroProduccion` (lo realmente hecho) |
+| 5 | Escandallos | `/escandallos` | `Receta`/`LineaReceta`, costeo recursivo con detección de ciclos, PVP y multiplicador |
+| 6 | Ingredientes y precios | `/ingredientes` | `HistorialPrecio` automático en cada cambio, `Proveedor`, `PrecioProveedor` |
+| 7 | Pedidos a proveedores | `/pedidos` | `Pedido`/`LineaPedido`, ciclo `borrador` → `enviado` → `recibido`; al recibir mueve stock |
+| 8 | Portal del cliente | `/cliente` | `PedidoCliente`/`LineaPedidoCliente`, `ProductoCatalogo`; entrega solo miércoles y sábado; se paga al recibir |
+| 9 | Entregas de proveedor | — | **No construido** |
+| 10 | Entregas B2B | `/entregas` | `ClienteB2B`, `EntregaB2B`, `LineaEntregaB2B` + volumen por período |
+| 11 | Protocolos | `/protocolos` | Plantilla → completado, frecuencias `apertura`/`cierre`/`semanal`/`mensual`; temperaturas de cámaras |
 
-**Data model reference:** Based on Escandallos' `Ingrediente` + `InventarioRegistro` pattern.
+Portal y B2B comparten los estados de un pedido:
+`pendiente` → `confirmado` → `en_preparacion` → `listo` → `entregado`. **No hay
+`cancelado`**: un pedido que no va se borra. Ver `EstadoPedidoBadge` más abajo.
 
-### 2. Stock Producto Congelado
-Frozen product inventory — tracks finished/semi-finished products stored in freezer.
-
-**Features:**
-- Separate stock tracking for frozen goods (breads, doughs, pre-shaped items)
-- Shelf life tracking with expiry date alerts
-- FIFO (first in, first out) management
-- Link to production records (what was frozen, when)
-
-### 3. Mermas (Waste/Shrinkage)
-Track product and ingredient losses.
-
-**Features:**
-- Log waste by ingredient OR finished product
-- Categorize by reason: `caducado` (expired), `dañado` (damaged), `produccion` (production loss), `otro` (other)
-- Cost calculation at time of logging (snapshot, not recalculated)
-- Analysis dashboard: waste by category, by reason, by time period, top wasted items
-- Date range filtering
-
-**Data model reference:** Based on Escandallos' `MermaRegistro`.
-
-### 4. Calendario Producción (Production Calendar)
-Production planning and tracking.
-
-**Features:**
-- **Production plan:** 4-week rotating schedule (like Checklists' `ProductionPlan`) defining what to produce each day
-- **Production log:** Record actual quantities produced per product per day
-- **Cantidades producidas:** Track planned vs. actual quantities with variance analysis
-- **Tiempo de producción:** Track machine time (oven hours, mixer hours, etc.) and human labor hours per production run — for **capacity planning** (not cost allocation)
-- Calendar view: visual weekly/monthly calendar showing planned production
-- Production schedule templates for recurring production cycles
-
-**Sub-modules:**
-- `cantidades producidas` — planned vs actual quantity tracking
-- `tiempo de producción (maquinaria, humana)` — machine and labor time logging per production batch
-
-### 5. Escandallos (Recipe Cost Cards)
-Recipe management with full cost breakdown.
-
-**Features:**
-- **Costo:** Total recipe cost calculated from ingredient costs + sub-recipe costs
-- **PVP (Precio Venta al Público):** Retail selling price
-- **Multi (Multiplicador):** Cost multiplier = PVP / cost per portion — traffic light badges (green/yellow/red based on target margin)
-- **Precio competencia:** Competitor price tracking with manual entry + side-by-side comparison view
-- Recipe lines can reference ingredients OR sub-recipes (recursive costing with cycle detection)
-- Porciones por lote (portions per batch)
-- Unit conversion system (kg/g/mg, litro/ml/cl)
-- Merma % (shrinkage) factored into ingredient cost
-- Price history tracking when ingredient costs change
-
-**Data model reference:** Based on Escandallos app's `Receta`, `LineaReceta`, cost calculation engine. Add competitor price model.
-
-**New model: `PrecioCompetencia`**
-- `receta_id`, `competidor_nombre`, `precio`, `fecha_registro`, `notas`
-- Dashboard comparing BROT prices vs. competitor prices per product
-
-### 6. Ingredientes con Precios e Historial de Precios
-Ingredient price management with full audit trail.
-
-**Features:**
-- All ingredients have purchase price + supplier association
-- Automatic price history recording on every price change
-- Price trend charts per ingredient
-- Multi-supplier price comparison (same ingredient from different suppliers)
-- Auto-switch to cheapest supplier option
-- PDF invoice import: extract → preview → confirm (like Escandallos' import flow)
-
-**Data model reference:** Based on Escandallos' `HistorialPrecio`, `Proveedor`, `PrecioProveedor`.
-
-### 7. Pedidos Materia Prima Proveedores (Supplier Purchase Orders)
-Raw material ordering from suppliers.
-
-**Features:**
-- Order lifecycle: `borrador` → `enviado` → `recibido`
-- Order lines with ingredient, quantity, unit, expected price
-- On reception: auto-update stock levels
-- Order recommendations based on par levels minus current stock
-- Group recommendations by supplier
-- Order history pivot view (weeks × suppliers)
-- Supplier CRUD with lead time and order cycle settings
-
-**Data model reference:** Based on Escandallos' `Pedido`, `LineaPedido`.
-
-### 8. Customer Portal Orders
-Customer-facing ordering system for B2C sales.
-
-**Features:**
-- **Customer registration:** email + password, name, phone, address
-- **Product catalog:** Browse available products with photos, descriptions, prices (ARS)
-- **Order placement:** Select products + quantities, choose delivery date
-- **Delivery days:** Only Wednesday and Saturday available for delivery selection
-- **Order lifecycle:** `pendiente` → `confirmado` → `en_preparacion` → `listo` → `entregado`
-- **Customer order history:** View past orders and their status
-- **Admin view:** See all customer orders, filter by date/status, manage order status transitions
-- **No online payment:** Customers pay upon delivery/pickup
-- **Recurring orders:** Customers can set up a weekly standing order with default products/quantities. Each week the system auto-generates an order from the template for the next available delivery day. The customer can edit (add/remove items, change quantities) or skip any specific week before a cutoff time. Admin can also view and manage all recurring orders.
-
-**New models:**
-- ~~`Cliente`~~ — **no existe: el portal autentica contra `ClienteB2B`.** La
-  migración `b1e4f5a2c890` (2026-08-13) unificó los dos conceptos — movió
-  `email`/`password_hash` a `clientes_b2b` y reapuntó las FK de
-  `pedidos_clientes` y `pedidos_recurrentes` allá — pero el modelo `Cliente` se
-  quedó en `models.py` sin que nadie lo importara hasta que se borró el
-  2026-10-16. **El usuario del portal y el cliente de reparto son el mismo
-  registro.** `ClienteB2B.password_hash` es nullable y el login filtra
-  `isnot(None)`, así que un cliente de reparto sin contraseña simplemente no
-  tiene acceso al portal.
-- `PedidoCliente` — cliente_id, fecha_pedido, fecha_entrega (Wed/Sat only), estado, notas, total, pedido_recurrente_id (nullable, links back to the template that generated it)
-- `LineaPedidoCliente` — pedido_cliente_id, producto_id, cantidad, precio_unitario_snapshot, subtotal
-- `ProductoCatalogo` — nombre, descripcion, precio, categoria, imagen_url, disponible, posicion
-- `PedidoRecurrente` — cliente_id, dia_entrega (wed/sat), activo, fecha_inicio, notas
-- `LineaPedidoRecurrente` — pedido_recurrente_id, producto_id, cantidad_default
-
-**Recurring order flow:**
-1. Customer creates a recurring order template: picks delivery day (Wed or Sat), adds products with default quantities
-2. System auto-generates a `PedidoCliente` from the template each week (e.g., on Monday for Wed delivery, on Thursday for Sat delivery)
-3. Customer receives notification and can edit the generated order (change quantities, add/remove items) or skip the week entirely before a cutoff
-4. If not edited, the default order stands as-is
-5. Admin dashboard shows all recurring templates + upcoming auto-generated orders
-
-### 9. Entregas de Pedidos por Proveedor (Supplier Delivery Tracking)
-Track incoming supplier deliveries.
-
-**Features:**
-- Record when each supplier delivers goods
-- Match deliveries to purchase orders
-- Track delivery accuracy (ordered vs. received quantities)
-- Delivery history per supplier
-- Flag discrepancies (missing items, wrong quantities, quality issues)
-
-### 10. Volumen de Entregas Colectivo (Outbound Delivery Volume)
-Track outgoing deliveries to B2B clients.
-
-**Features:**
-- Aggregate delivery volumes for Wed/Sat delivery days
-- Route planning view: what goes where
-- Delivery confirmation tracking
-- Volume analysis: deliveries per period, per client, per product
-- B2B client management (separate from B2C customer portal)
-
-**New model:**
-- `ClienteB2B` — nombre, direccion, telefono, contacto, notas, dia_entrega_preferido
-- `EntregaB2B` — cliente_b2b_id, fecha_entrega, estado, notas
-- `LineaEntregaB2B` — entrega_id, producto_id, cantidad, precio_unitario
-
-### 11. Protocolos (Operational Protocols/Checklists)
-Daily/weekly/monthly operational task tracking.
-
-**Features:**
-- Template → Completion pattern (like Checklists app)
-- Single location (no multi-area rotation needed)
-- Four frequencies: `apertura` (opening), `cierre` (closing), `semanal` (weekly), `mensual` (monthly)
-- Task completion tracking with user attribution
-- Undo within 1 hour (staff), anytime (admin)
-- Quality review / flag system (admin can mark tasks as unsatisfactory)
-- Temperature tracking for fridges/freezers (is_alert when above max_temp)
-- History and reporting: daily/weekly/monthly completion summaries
-- CSV export of completion history
-
-**Data model reference:** Based on Checklists' `ChecklistTemplate`, `ChecklistCompletion`, `Fridge`, `TemperatureReading`. Simplified to single area. Production tracking is NOT in this module — it lives in Calendario Producción.
+### Lo que la spec original prometía y NO existe
+Varias notas de abajo tropezaron con esto; no asumir que están.
+- **Entregas de proveedor** (módulos 9 y 12 de la spec original): no hay modelo ni rutas.
+- **Auto-generación de pedidos recurrentes.** `PedidoRecurrente`/`LineaPedidoRecurrente`
+  existen como plantilla, pero **no hay scheduler**: nada crea un `PedidoCliente` a
+  partir de ellas cada semana.
+- **Tiempo de producción máquina/humano.** Lo único que existe es
+  `RegistroProduccion.duracion_real` (minutos, un entero, sin separar máquina de
+  persona). No hay `POST /api/produccion/tiempos`.
+- **Importación masiva** (CSV/Excel, formularios multi-fila, facturas PDF). La carga
+  histórica se hizo con `scripts/` y `load_historical.py`, no por pantalla.
+- **Backup y export CSV.** `backup` figura como módulo de permisos, pero no hay endpoint.
 
 ---
 
@@ -1292,206 +1145,65 @@ Ahora cada precio con nota lleva un número en superíndice y la explicación va
 - **La leyenda va FUERA del `overflow-x-auto` de la tabla.** Dentro heredaba el ancho de la tabla y en un móvil había que desplazarse a la derecha para leer la nota al pie.
 - Primero fue un asterisco con `title`; obligaba a pasar el ratón por 13 celdas, y en un móvil no hay ratón.
 
-### Competitor price sources and what's actually comparable (loaded 2026-09-29/30)
-Four competitors on record. Prices per unit in ARS.
-- **La Granadina** — from the public ola.click menu (`la-granadina-artesanal.ola.click/products`). Sells **no individual pastry prices**: medialunas are "FACTURAS" surtidas, docena $13.200 / media docena $6.600, both = **$1.100 per factura**. Loaded against Medialuna, Sacramento and Cinnamon Roll — all three named explicitly in that assortment's description. NOT loaded: "PALMERA GRANDE" (size mismatch with our Palmerita), "CREMA PASTELERA" and "CON CHOCOLATE" (too generic to map).
-  - **Trap:** their menu lists "CROISSANT $8.000", which the description reveals is *a tray of 2 croissants filled with ham and cheese* — not comparable to our $1.550 croissant. Do not load it.
-  - **Scraping note:** the page is Nuxt/JS-rendered and `WebFetch` only returns a fragment, but the full menu is in a `<script type="application/ld+json">` schema.org `Menu` payload in the initial HTML. Parse that (`MenuSection` → `MenuItem` → `offers.price`). Only ~a third of items carry a `price`; the rest publish `availability` only — including all the bread. So there is no pan hamburguesa / pan bollito price from this source.
-- **BRUTO** — pan de masa madre, passed by WhatsApp: **medio kilo $2.500, kilo $4.000**, seeded version +$500 ($3.000 / $4.500, recorded in the notes rather than as separate rows). Loaded against Pan Blanco 0.5kg and 1kg. Verified comparable first: Pan Blanco/Integral → Masa Pan Blanco/Negro → Masa Madre subreceta, so ours genuinely are sourdough. NOT loaded against Pan Integral — unknown whether BRUTO sells a wholemeal version at all.
-- **Granadino** and **Aroma Frances** — older figures, all dated 2026-06-05.
-- **Pan Bollito** (hoy la Receta 49 "Pan Francés"): Granadino $4.000/kg, BRUTO $1.800/kg. More than 2× apart, so check they mean the same thing before pricing off them — La Granadina's menu describes a bollito as "1kg de pan rinde aproximadamente 24 bollitos", i.e. sold as a kilo of dough, not per roll.
-- **"Granadino" and "La Granadina" are two different businesses** — confirmed with Felipe 2026-09-30. The similar names are a coincidence; keep them as separate competitor records and do not merge them. (Their prices differ wildly, which is what prompted the question: medialuna 625 at Granadino vs 1.100 at La Granadina, bollito 4.000 vs BRUTO's 1.800.)
+### Competidores: quién está cargado y qué es comparable
 
-### BRUTO pasó a precio MAYORISTA, y LE MAISON entró en la tabla (2026-10-21)
+Seis competidores en `PrecioCompetencia`. El detalle de cada precio vive en la tabla de
+`/competencia`; acá va solo lo que hace falta para no cargar mal el próximo.
 
-**El cambio de base de BRUTO es lo importante.** Lo que había cargado era su precio de **mostrador** comparado contra nuestro PVP **B2B** — dos bases distintas, que hacían parecer a BROT mucho más barato de lo que está. Ahora son mayoristas: Croissant **1.900**, Medialuna **1.000**, Pan masa madre 1kg **3.200**, Pan de chocolate **3.200**, Roll de canela **2.800**. Su mayorista está ~24% por debajo de su mostrador, consistente en los tres productos que teníamos de las dos formas, lo que confirma que la lista nueva es mayorista de verdad. **Pan Blanco 0.5kg sigue en mostrador** porque su cotización solo trae el kilo, y lo dice su nota.
+**Lo que dice hoy la comparación** (mayoristas salvo donde se indica): BROT es **el más
+caro en bollería** y **el más barato en pan**, consistentemente. La medialuna a 1.110 es
+la más cara de seis (Belén 500, Le Boulanger 583, Granadino 625, La Granadina 792, BRUTO
+1.000) y es el segundo volumen de la casa. En pan, los demás están entre un 46% y un
+183% por encima. De fondo: **los competidores cobran según el producto y BROT aplica
+×3,0 a todo** — el precio de BRUTO implica 6,0× en el pan blanco y 3,7× en el croissant.
 
-**La cotización la pidió Felipe**, pasándole a BRUTO sus propios volúmenes de septiembre para comparar. Importa anotarlo porque las cantidades de ese presupuesto **son las ventas reales de BROT de septiembre** (medialunas 1.180 exactas, croissants 980 contra 979), así que parece que alguien estuviera intentando reemplazar a BROT y no es eso. Lo deduje al revés y Felipe me corrigió.
+**Antes de cargar un precio, verificar la base.** Es el error que más veces se repitió:
+- **Mostrador vs mayorista.** El mayorista de BRUTO está un 24% por debajo de su
+  mostrador; comparar su mostrador contra nuestro PVP B2B hacía parecer a BROT a un
+  tercio de precio. De La Granadina ("Venta Mayorista / Minorista") y de LE MAISON **no
+  sabemos cuál es** — va en la nota al pie.
+- **El mismo nombre no es el mismo producto.** El "integral" de LE MAISON es pan de
+  salvado (750/kg contra 2.400 de nuestra harina integral, y el salvado salió de
+  nuestras recetas el 2026-10-15 a propósito). El pan de chocolate y el cinnamon roll de
+  Le Boulanger son tamaño medialuna. El croissant de 8.000 del menú viejo de La Granadina
+  era una bandeja de 2 rellenos de jamón y queso.
+- **Masa madre.** La nuestra sí lo es (Pan Blanco/Integral → Masa Pan Blanco/Negro →
+  subreceta Masa Madre). De Belén, Le Boulanger y La Granadina no está confirmado.
+- **Unidad.** Varios cotizan por docena (de ahí el 583,33) y el pan suele ir por kilo,
+  por eso el pan solo se carga contra los de 1 kg: partir a la mitad es un número
+  derivado, y además nuestro medio kilo lleva el 55,6% de la masa del kilo pero se vende
+  a mitad exacta.
+- **Le Boulanger incluye el reparto en el precio**, trabaja domingos y feriados y pide
+  24 h de antelación. Un precio con envío no compara igual.
 
-**Lo que dice la comparación mayorista:** sobre esa misma canasta y con los PVP de hoy, **BRUTO cobra un 42% más** ($5.394.000 contra $3.799.500, o sea $1.594.500 al mes). Pan 1kg blanco +101%, Roll de canela +180%, Pan de chocolate +48%, Croissant +23%. **La medialuna es el único producto donde BROT es más caro** (−10%), y es el segundo volumen de la casa. En multiplicador, el precio de BRUTO implica 6,0× en el pan blanco y 3,7× en el croissant, contra el ×3,0 uniforme de BROT: **BRUTO cobra según el producto y BROT aplica el mismo multiplicador a todo**, que es la diferencia de fondo entre las dos listas.
+**"Granadino" y "La Granadina" son dos negocios distintos** (confirmado 2026-09-30). El
+parecido es casualidad: no fusionarlos.
 
-**`LE MAISON`** — pan **$1.600 el kilo, el mismo precio el blanco y el "integral"**. Primer competidor que no está por encima de BROT en pan: blanco a la par (1.600 contra 1.590) e "integral" un 37% por debajo. **Pero no es el mismo producto**, confirmado con Felipe:
-- Su **"integral" es PAN DE SALVADO**, no integral. El nuestro lleva Harina Integral a 2.400/kg contra 750 del salvado — y **el salvado salió de nuestras recetas el 2026-10-15 justamente para subir la calidad**, o sea que nos movimos a propósito en la dirección contraria. Esos 950 de diferencia no son un problema de precio.
-- **No es de masa madre**, y el nuestro sí. Así que en el blanco, "estar a la par" significa vender un pan más caro de hacer al mismo precio.
-- Que cobren lo mismo por los dos panes ya lo delata: la harina integral cuesta 3× la común.
-- **Sin confirmar si es mostrador o mayorista.** Con BRUTO el mayorista estaba 24% por debajo, así que importa.
+**Un precio nuevo del mismo competidor y receta PISA al viejo sin avisar.**
+`comparar_competencia` devuelve todas las filas y `competencia/page.tsx` las mete en un
+`new Map()` por nombre de competidor, así que de dos filas solo se ve una. No hay vista
+histórica: el precio viejo queda en git, no en la tabla.
 
-**Lo que decía la comparación vieja (2026-09-30), con la base equivocada:** que el pan de masa madre estaba "a un tercio de BRUTO" (740 vs 2.500 el medio kilo). Esa cifra comparaba B2B contra mostrador y el multiplicador del pan era ×2,5; hoy es ×3,0 y la comparación correcta es la de arriba.
-
-### Panadería Belén y Le Boulanger: la bollería de BROT es la cara, el pan el barato (2026-10-29)
-
-Dos presupuestos del 28/10/2026, **los dos mayoristas** — Le Boulanger lo dice
-en su propia cabecera y lo de Belén lo confirmó Felipe ("el que nos harían como
-obrador todo"). Cargados con `scripts/cargar_competencia_belen_boulanger.py`
-(dry-run por defecto; valida que cada `receta_id` escrito a mano corresponda al
-nombre esperado antes de escribir nada).
-
-**La tabla se parte en dos mitades que dicen cosas opuestas**, y esto es nuevo:
-hasta ahora todos los competidores estaban por encima de BROT en casi todo.
-- **Bollería: BROT es el más caro de los tres, en todo.** Croissant 1.550
-  contra 900 (Belén, −42%) y 1.100 (Le Boulanger, −29%). Pan de chocolate 2.160
-  contra 1.500 (−31%). Cinnamon Roll 1.000 contra 583 (−42%).
-- **Pan: BROT es muchísimo más barato.** Pan Blanco 1kg 1.590 contra 4.500 de
-  Belén (**+183%**); Integral 1kg 2.550 contra 4.800 (+88%). Le Boulanger en
-  medio kilo: 890 contra 1.300 (+46%) y 1.420 contra 1.800 (+27%).
-
-**La medialuna ya no es un caso aislado, es el patrón.** Con BRUTO era el único
-producto donde BROT salía más caro (−10%) y parecía una excepción. Con estos
-dos: Belén 500, Le Boulanger 583, Granadino 625, BRUTO 1.000, La Granadina
-1.100 — **BROT a 1.110 es la medialuna más cara de las seis**, y es el segundo
-volumen de la casa. Cuatro de cinco competidores están a la mitad o menos.
-
-**Tres salvedades que van en las notas al pie y sin las cuales los números
-mienten:**
-- El **pan de chocolate y el cinnamon roll de Le Boulanger son TAMAÑO
-  MEDIALUNA** (lo aclara su propia nota). Los nuestros son más grandes
-  (confirmado con Felipe), así que ese −73% del pan de chocolate es diferencia
-  de tamaño, no de precio. Se cargaron igual por decisión de Felipe, con la
-  salvedad visible — el precedente viejo de no cargar los desajustes de tamaño
-  (la "PALMERA GRANDE" de La Granadina) es anterior a que las notas se vieran.
-- **No sabemos si el pan de ninguna de las dos es de masa madre.** Es
-  exactamente lo que invalidó la comparación con LE MAISON, y aquí pesa más
-  porque el pan es la mitad donde BROT parece ganar por goleada.
-- Las medialunas (y los dos de arriba) **se cotizan por docena**; en la tabla va
-  el precio por unidad, que es la base del resto. De ahí el 583,33.
-
-**El Cinnamon Roll de Belén no está cargado**: su lista dice "a cotizar", no hay
-precio que poner.
-
-Le Boulanger además **incluye el reparto en el precio**, trabaja domingos y
-feriados, y pide 24 h de antelación en pedidos recurrentes (3 días el primero).
-Eso va en su nota porque un precio con envío incluido no compara igual.
-
-### La Granadina pasó de menú público a presupuesto, y su factura BAJÓ (2026-11-04)
-
-Presupuesto propio (a nombre de Maximiliano, IVA incluido) en lugar de lo que
-había, que estaba raspado del menú público de ola.click del 29/09.
-`scripts/cargar_competencia_granadina_1104.py`. Tres cosas cambian:
-
-1. **La factura baja de $1.100 a $791,67** (docena a $9.500). Las tres filas que
-   ya existían — Medialuna, Sacramento, Cinnamon Roll — se **ACTUALIZAN, no se
-   duplican**: `comparar_competencia` devuelve TODAS las filas y
-   `competencia/page.tsx` las mete en un `new Map()` por nombre de competidor,
-   así que de dos filas del mismo competidor y receta **solo se ve una y la otra
-   desaparece sin avisar**. No hay vista histórica de precios de competencia; el
-   precio viejo queda en git y acá, no en la tabla.
-2. **El croissant ya es comparable.** El menú público listaba "CROISSANT $8.000",
-   que su descripción revelaba como una bandeja de 2 croissants rellenos de jamón
-   y queso — por eso no se había cargado. El presupuesto cotiza "Croissant /
-   Unidad / $1.200", que sí es nuestro mismo producto.
-3. **Primer precio de pan de La Granadina**, que antes publicaba el pan con
-   `availability` pero sin `price`.
-
-**Mayorista o minorista: dice "Venta Mayorista / Minorista" sin aclarar cuál**,
-que es justo la duda que invalidó la comparación con LE MAISON. Hay un indicio
-fuerte de que es mayorista: la factura baja un **28%** contra su propio menú
-público, casi la misma brecha (24%) que BRUTO tiene entre mostrador y mayorista.
-Indicio, no confirmación, y por eso va en la nota al pie.
-
-**El pan se cotiza POR KILO, así que solo se carga contra los de 1 kg.** Contra
-los de medio kilo habría que partir el precio a la mitad, que es un número
-derivado y no cotizado — y nuestro medio kilo lleva el 55,6% de la masa del kilo
-pero se vende a la mitad exacta, así que la división tampoco sería limpia del
-lado nuestro.
-
-**Confirma el patrón de Belén/Boulanger, no lo contradice:** BROT es el más caro
-en bollería (croissant +29%, medialuna +40%, sacramento +29%, cinnamon roll +26%)
-y el más barato en pan (ellos +108% en el blanco de 1 kg, +57% en el integral).
-Y **la medialuna de BROT a 1.110 es ahora la más cara de SEIS** competidores
-(Belén 500, Le Boulanger 583, Granadino 625, La Granadina 792, BRUTO 1.000),
-siendo el segundo volumen de la casa.
-
-Los dos panes comparten **una sola nota** que lleva las dos salvedades juntas
-(sin confirmar masa madre, sin confirmar si su integral es integral o salvado).
-Dos notas con un preámbulo largo común y una cola distinta es exactamente lo que
-infló la leyenda en el primer intento de Belén.
+Los scripts de carga (`scripts/cargar_competencia_*.py`) son dry-run por defecto y
+validan que cada `receta_id` escrito a mano corresponda al nombre esperado antes de
+escribir nada. Seguir ese patrón.
 
 ---
 
-## API Design
+## API
 
-All API routes under `/api/` prefix.
+Todo cuelga de `/api/`. **No hay una lista de rutas en este archivo a propósito**: hubo
+una, documentaba ~50 de las 159 reales y seis de ellas no existían. La fuente son los 25
+routers de `backend/app/routers/`, cada uno con su `prefix=` explícito:
 
-### Auth Routes
-```
-POST /api/auth/login              # Employee PIN login
-GET  /api/auth/me                 # Current employee info
-GET  /api/auth/users              # Public: employee names for login grid
-
-POST /api/auth/cliente/registro   # Customer registration
-POST /api/auth/cliente/login      # Customer email+password login
-GET  /api/auth/cliente/me         # Current customer info
+```bash
+grep -rhoE 'prefix="[^"]*"' backend/app/routers/            # todos los prefijos
+grep -rnE '@router\.(get|post|put|delete)' backend/app/routers/pedidos.py   # uno
 ```
 
-### Module Routes (all require employee auth unless noted)
-```
-# Stock / Ingredientes
-CRUD /api/ingredientes
-GET  /api/inventario/actual
-POST /api/inventario              # Record stock snapshot
-GET  /api/inventario/alertas
-
-# Stock Congelado
-CRUD /api/congelados
-GET  /api/congelados/alertas-vencimiento
-
-# Mermas
-CRUD /api/mermas
-GET  /api/mermas/analisis
-
-# Producción
-CRUD /api/produccion/productos
-CRUD /api/produccion/plan
-CRUD /api/produccion/log
-GET  /api/produccion/calendario
-POST /api/produccion/tiempos
-
-# Escandallos
-CRUD /api/recetas
-GET  /api/recetas/{id}/costo
-CRUD /api/competencia             # Competitor prices
-
-# Proveedores & Pedidos
-CRUD /api/proveedores
-CRUD /api/pedidos
-POST /api/pedidos/{id}/enviar
-POST /api/pedidos/{id}/recibir
-GET  /api/pedidos/recomendacion
-
-# Customer Portal (customer auth)
-GET  /api/catalogo                # Public: product catalog
-POST /api/cliente/pedidos         # Place order
-GET  /api/cliente/pedidos         # My orders
-GET  /api/cliente/pedidos/{id}    # Order detail
-
-# Customer Orders (admin view)
-GET  /api/admin/pedidos-clientes
-PUT  /api/admin/pedidos-clientes/{id}/estado
-
-# Entregas proveedores
-CRUD /api/entregas-proveedor
-
-# Entregas B2B
-CRUD /api/entregas-b2b
-CRUD /api/clientes-b2b
-GET  /api/entregas-b2b/volumen
-
-# Protocolos
-GET  /api/protocolos/hoy
-GET  /api/protocolos/semanal
-GET  /api/protocolos/mensual
-POST /api/protocolos/completar
-DELETE /api/protocolos/completar/{id}
-PUT  /api/protocolos/completar/{id}/revision
-
-# Temperaturas
-POST /api/temperaturas/{turno}
-GET  /api/temperaturas/historial
-
-# Backup
-GET  /api/backup/descargar
-GET  /api/export/csv
-```
+Auth: `POST /api/auth/login` (PIN de empleado), `POST /api/auth/cliente/login` (email +
+contraseña). Casi todo lo demás pide token de empleado y pasa por
+`require_permission(module, action)`.
 
 ---
 
@@ -1560,50 +1272,3 @@ NEXT_PUBLIC_API_URL=http://localhost:8003 npm run dev -- -p 3003
 - Employee token key: `brot_token`
 - Customer token key: `brot_customer_token`
 
----
-
-## Data Import / Historical Data Entry
-
-The bakery has existing operational data that needs to be imported into the app. Every module should support bulk data entry:
-
-### Import Methods
-- **CSV/Excel upload:** Upload spreadsheets with historical data (stock counts, mermas, production logs, ingredient lists with prices)
-- **Bulk form entry:** Multi-row forms for entering data in batch (e.g., paste a list of ingredients with prices)
-- **PDF import:** Extract ingredient prices from supplier invoices (same extract → preview → confirm pattern as Escandallos)
-
-### Modules that need import support
-| Module | Import Data |
-|--------|------------|
-| Ingredientes | Ingredient list with names, categories, units, prices, suppliers |
-| Escandallos | Recipes with ingredient lines and quantities |
-| Stock Materia Prima | Historical stock count snapshots by date |
-| Mermas | Historical waste records |
-| Calendario Producción | Production calendar/schedule with planned quantities |
-| Precios | Historical ingredient price data for trend analysis |
-| Proveedores | Supplier list with contact info and lead times |
-
-### Import UX Pattern
-1. User uploads CSV or enters data in a multi-row form
-2. System validates and shows a **preview** with matched/unmatched items highlighted
-3. User reviews and **confirms** the import
-4. System applies the data and shows a summary of what was imported
-
----
-
-## Implementation Priority
-
-Build in this order to establish foundations first:
-
-1. **Auth + AppShell** — Employee PIN login, customer email login, navigation, AuthGuard
-2. **Ingredientes + Categorías** — Base ingredient/category CRUD (foundation for everything)
-3. **Escandallos** — Recipe costing engine (depends on ingredients)
-4. **Stock Materia Prima** — Inventory tracking (depends on ingredients)
-5. **Proveedores + Pedidos** — Supplier orders (depends on ingredients + stock)
-6. **Producción** — Production planning and logging
-7. **Stock Congelado** — Frozen product tracking (depends on production)
-8. **Mermas** — Waste tracking (depends on ingredients + recipes)
-9. **Protocolos** — Checklists + temperature tracking
-10. **Customer Portal** — Catalog + ordering (depends on recipes for product catalog)
-11. **Entregas B2B** — Outbound delivery tracking
-12. **Entregas Proveedores** — Inbound delivery tracking
-13. **Precio Competencia** — Competitor price comparison (depends on recipes)
