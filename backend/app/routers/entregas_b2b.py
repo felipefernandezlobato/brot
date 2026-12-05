@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.services.acceso_cliente import enviar_invitacion
 from app.services.cuenta_cliente import cuenta_de_cliente
+from app.services.dias_entrega import describir, dias_de
 from app.services.importes import total_entrega
 from app.services.email import app_url, enviar_email
 from app.services.costes import costo_receta, receta_incompleta
@@ -1029,7 +1030,7 @@ Ya revisamos tu alta y tu cuenta esta activa. Podes entrar y hacer tu pedido:
 
 {app_url()}/cliente
 
-Los pedidos se entregan miercoles y sabado.
+Los pedidos se entregan {describir(dias_de(cliente.id))}.
 
 BROT La Panaderia
 """,

@@ -778,6 +778,53 @@ Pasó con Creme el 2026-10-20: ficha 6 ("Creme", sin email, **19 entregas** del 
 - **Los `MovimientoStock` de esa entrega siguen diciendo "Kiosco gabo" y se dejan así.** El `referencia_origen` congela el nombre del momento, y `_revertir_entrega` busca por **prefijo** `entrega_b2b:{id}:%` justamente para que un cliente renombrado no pierda sus propios movimientos (lo dice su docstring). O sea que revertir o editar esa entrega sigue funcionando; el único efecto es que el feed la lee con el nombre viejo, que es lo que la ficha decía ese día. Reescribirlos sería editar el ledger a mano para nada.
 - Lo que el panadero había puesto y el cliente no (acá `dia_entrega_preferido = "Busca"`) se **rescata** a la ficha que sobrevive, solo donde esté vacía: el cliente no sabe que pasa a buscar el pedido, eso lo sabe el obrador.
 
+### Los días de entrega son POR CLIENTE, y van en ISO (2026-12-05)
+
+`services/dias_entrega.py` es la única definición. Antes la regla estaba escrita
+dos veces — `VALID_DELIVERY_DAYS = {2, 5}` en `routers/pedidos_clientes.py` y
+`dow === 3 || dow === 6` en `cliente/page.tsx` — y se sostenía solo porque eran
+constantes que nadie tocaba. Desde que dependen del cliente, el navegador no
+puede adivinarlas: viajan por `GET /api/cliente/pedidos/config`, igual que el
+porcentaje del express y el `hoy`, y por el motivo que ese endpoint ya
+documenta.
+
+**Los días son ISO (lunes=1 … domingo=7), y esto es una trampa real, no
+estilo.** Python `weekday()` da lunes=0 y JS `getDay()` da domingo=0, así que
+el miércoles es el 2 en una mitad y el 3 en la otra. Mientras cada una tenía su
+constante a mano daba igual; en cuanto el conjunto viaja por la API hay que
+elegir una sola o el cliente recibe los jueves. Se eligió ISO porque es la que
+`routers/produccion.py` ya usa. `getDay()` coincide con ISO de lunes a sábado y
+**solo difiere en el domingo** (0 contra 7), de ahí el `|| 7` de `isoDow()`.
+`test_los_dias_son_iso_y_no_el_weekday_de_python` lo pinea.
+
+**TEMPORAL: `CLIENTES_ENTREGA_DIARIA = {27}` (Olula West) — quitar hacia
+febrero de 2027.** Olula West abre con reparto diario y pide de lunes a sábado;
+los otros tres clientes del portal siguen con miércoles y sábado. Va como
+constante y no como columna en `clientes_b2b` porque Felipe lo acotó a dos
+meses (2026-12-05): una migración deja residuo que hay que acordarse de
+limpiar, y aquí el final del experimento es una línea borrada. **El id está
+escrito a mano a propósito** — buscar por nombre haría que renombrar el cliente
+le apagara el reparto diario sin que nadie relacione las dos cosas. Si deja de
+ser temporal, o si un segundo cliente necesita otra combinación, el reemplazo
+es una columna `dias_entrega` (NULL = `DIAS_POR_DEFECTO`, así no hay que migrar
+los datos de nadie); el resto del módulo sirve igual.
+
+**La antelación no se tocó y es independiente.** Poder pedir cualquier día no
+es poder pedir para mañana: siguen siendo 2 días sin recargo, 1 día con el 5%
+express y mismo día imposible (`services/pedido_express.py`). Hay un test que
+lo fija, porque es lo primero que alguien va a asumir que cambió.
+
+**De paso, `POST /api/cliente/recurrentes` no validaba `dia_entrega` en
+absoluto** — aceptaba cualquier string y se sostenía solo porque el desplegable
+ofrecía dos opciones. Misma forma que el fallo de `EstadoPedidoBadge`. Ahora
+valida contra los días del cliente y **normaliza** a minúscula sin tildes, que
+es como la columna ya tenía las filas y como la pantalla las agrupa.
+
+El texto de los días lo redacta el backend (`describir()`) y viaja en
+`dias_entrega_texto`: el mismo string se usa en el error de `create_pedido`, en
+el calendario del portal y en el mail de aprobación, que antes decía "miercoles
+y sabado" a mano.
+
 ### El panadero recibe un correo por cada pedido del portal (2026-10-18)
 Un pedido del portal no avisaba a nadie: quedaba en la base esperando que alguien abriera la pantalla. Daba igual mientras el portal no se usaba, pero desde que Olula pide por ahí, un pedido cargado un viernes a la noche para el sábado podía no verlo nadie hasta después de amasar. `services/avisos_pedido.py` → `avisar_pedido_nuevo()`, enganchado en `create_pedido` (`routers/pedidos_clientes.py`).
 - **El destino sale de `EMAIL_PANADERO`, nunca escrito en el código** — este repo es público y una dirección personal escrita acá queda para siempre en el historial de git y a mano de los recolectores de spam. Admite varias separadas por coma, y manda **un correo por destino** en vez de un `To:` compartido, para que un rebote de uno no se lleve el aviso del otro. Sin configurar no manda nada y lo deja dicho en el log, igual que `services/email.py`.

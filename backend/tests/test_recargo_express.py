@@ -153,7 +153,7 @@ def test_el_dia_invalido_se_sigue_rechazando_por_su_propio_motivo(client, db, fi
     res = _pedir(client, token, producto["id"], date(2026, 1, 8))  # jueves
 
     assert res.status_code == 422
-    assert "miércoles o sábado" in res.json()["detail"]
+    assert "miércoles y sábado" in res.json()["detail"]
 
 
 def test_el_cliente_no_puede_esquivar_el_recargo(client, db, fijar_hoy):
@@ -195,6 +195,10 @@ def test_config_expone_el_porcentaje_y_el_hoy_del_servidor(client, db, fijar_hoy
         "recargo_express_pct": RECARGO_EXPRESS_PCT,
         "dias_anticipacion_normal": 2,
         "hoy": str(MARTES),
+        # Los dias de entrega viajan por aca desde que dejaron de ser iguales
+        # para todos los clientes. Ver tests/test_dias_entrega.py.
+        "dias_entrega": [3, 6],
+        "dias_entrega_texto": "miércoles y sábado",
     }
 
 

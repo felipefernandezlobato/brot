@@ -8,6 +8,11 @@ import { apiClienteFetch } from "@/lib/api-cliente";
 import { useToast } from "@/components/Toast";
 import { Cliente } from "@/lib/types";
 import { ilustracionProducto, PERSONAJE } from "@/lib/ilustraciones";
+import {
+  DIAS_ENTREGA_FALLBACK,
+  DIAS_ENTREGA_TEXTO_FALLBACK,
+  isoDow,
+} from "@/lib/diasEntrega";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -35,6 +40,10 @@ interface PedidoConfig {
   recargo_express_pct: number;
   dias_anticipacion_normal: number;
   hoy: string;
+  /** Dias ISO (lunes=1 ... domingo=7) en que ESTE cliente puede recibir. */
+  dias_entrega: number[];
+  /** Ya redactado por el backend ("miércoles y sábado", "de lunes a sábado"). */
+  dias_entrega_texto: string;
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -46,9 +55,8 @@ function toLocalISODate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function isDeliveryDay(d: Date): boolean {
-  const dow = d.getDay();
-  return dow === 3 || dow === 6; // Wed or Sat
+function isDeliveryDay(d: Date, dias: number[]): boolean {
+  return dias.includes(isoDow(d));
 }
 
 /** Dias enteros entre dos fechas ISO. Via Date.UTC para que ningun cambio de
@@ -147,6 +155,18 @@ function ClienteDashboard({ cliente }: { cliente: Cliente }) {
   // en vez de bloquear el alta de pedidos.
   const hoyIso = config?.hoy ?? toLocalISODate(today);
   const diasNormal = config?.dias_anticipacion_normal ?? 2;
+  // Memoizado sobre una clave primitiva, no `config?.dias_entrega` a secas.
+  // Cada `cargarConfig()` trae un array nuevo aunque los dias sean los
+  // mismos, y este valor es dependencia del efecto que autoselecciona la
+  // fecha: sin estabilizarlo, el `cargarConfig()` del camino de error de
+  // `handlePlaceOrder` volveria a rellenar la fecha que ese camino acaba de
+  // soltar a proposito, para que el cliente elija una vigente a conciencia.
+  const diasEntregaKey = (config?.dias_entrega ?? DIAS_ENTREGA_FALLBACK).join(",");
+  const diasEntrega = useMemo(
+    () => diasEntregaKey.split(",").map(Number),
+    [diasEntregaKey]
+  );
+  const diasEntregaTexto = config?.dias_entrega_texto ?? DIAS_ENTREGA_TEXTO_FALLBACK;
 
   // Auto-selecciona la primera fecha SIN recargo. El express tiene que ser una
   // eleccion del cliente, nunca un default que se encuentre ya puesto.
@@ -154,13 +174,13 @@ function ClienteDashboard({ cliente }: { cliente: Cliente }) {
     for (const week of calendarWeeks) {
       for (const day of week) {
         const iso = toLocalISODate(day);
-        if (isDeliveryDay(day) && tramoDe(iso, hoyIso, diasNormal) === "normal") {
+        if (isDeliveryDay(day, diasEntrega) && tramoDe(iso, hoyIso, diasNormal) === "normal") {
           setFechaEntrega(iso);
           return;
         }
       }
     }
-  }, [calendarWeeks, hoyIso, diasNormal]);
+  }, [calendarWeeks, hoyIso, diasNormal, diasEntrega]);
 
   const loadProductos = useCallback(() => {
     setLoadingProductos(true);
@@ -332,7 +352,7 @@ function ClienteDashboard({ cliente }: { cliente: Cliente }) {
             Fecha de entrega
           </p>
           <p className="text-xs text-warm-gray/70 mb-3 capitalize">
-            {calendarMonthLabel} &middot; Miercoles y sabados disponibles
+            {calendarMonthLabel} &middot; Entregas {diasEntregaTexto}
           </p>
 
           {/* Day headers */}
@@ -352,7 +372,7 @@ function ClienteDashboard({ cliente }: { cliente: Cliente }) {
             <div key={wi} className="grid grid-cols-7 gap-1">
               {week.map((day) => {
                 const iso = toLocalISODate(day);
-                const delivery = isDeliveryDay(day);
+                const delivery = isDeliveryDay(day, diasEntrega);
                 const past = day < today;
                 const tramo = tramoDe(iso, hoyIso, diasNormal);
                 const selected = iso === fechaEntrega;

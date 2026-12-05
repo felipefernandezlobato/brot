@@ -6,6 +6,12 @@ import { CustomerNav } from "@/components/CustomerNav";
 import { apiClienteFetch } from "@/lib/api-cliente";
 import { useToast } from "@/components/Toast";
 import { Cliente } from "@/lib/types";
+import {
+  DIAS_ENTREGA_FALLBACK,
+  DIAS_ENTREGA_TEXTO_FALLBACK,
+  NOMBRE_DIA_ISO,
+  slugDia,
+} from "@/lib/diasEntrega";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -47,10 +53,14 @@ function formatPrice(n: number): string {
   }).format(n);
 }
 
-const DIA_LABELS: Record<string, string> = {
-  miercoles: "Miércoles",
-  sabado: "Sábado",
-};
+/** Lo que hace falta de GET /api/cliente/pedidos/config: en que dias puede
+ *  recibir ESTE cliente. Antes la pantalla tenia miercoles y sabado escritos,
+ *  que es justo lo que no se sostiene desde que los dias dependen del
+ *  cliente. Ver `lib/diasEntrega.ts`. */
+interface DiasConfig {
+  dias_entrega: number[];
+  dias_entrega_texto: string;
+}
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
@@ -65,7 +75,11 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
   const [showForm, setShowForm] = useState(false);
   const [newProductoId, setNewProductoId] = useState("");
   const [newCantidad, setNewCantidad] = useState("1");
-  const [newDia, setNewDia] = useState<"miercoles" | "sabado">("miercoles");
+  const [dias, setDias] = useState<DiasConfig | null>(null);
+  // Arranca en el primer dia del fallback y no en "": el formulario se puede
+  // abrir antes de que llegue /config, y un <select> cuyo value no coincide
+  // con ninguna <option> se pinta en blanco y manda un dia vacio.
+  const [newDia, setNewDia] = useState<string>(slugDia(DIAS_ENTREGA_FALLBACK[0]));
   const [saving, setSaving] = useState(false);
 
   // Edit state
@@ -81,11 +95,23 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
       apiClienteFetch<PedidoRecurrente[]>("/api/cliente/recurrentes"),
       // Con token: /api/catalogo dejo de ser publico el 2026-10-16.
       apiClienteFetch<Producto[]>("/api/catalogo"),
+      // Con su propio catch: sin los dias la pantalla sigue siendo util (se
+      // ven y se editan las plantillas que ya existen), asi que un /config
+      // caido no puede llevarse por delante toda la lista. Es la misma
+      // degradacion que hace el calendario del portal.
+      apiClienteFetch<DiasConfig>("/api/cliente/pedidos/config").catch(() => null),
     ])
-      .then(([recs, prods]) => {
+      .then(([recs, prods, cfg]) => {
         setRecurrentes(recs);
         setProductos(prods.filter((p) => p.disponible));
         if (prods.length > 0) setNewProductoId(String(prods[0].id));
+        setDias(cfg);
+        // El dia por defecto del formulario es el primero que admita el
+        // cliente, no un "miercoles" escrito: para Olula West ese miercoles
+        // ni siquiera seria el primero de su semana.
+        if (cfg && cfg.dias_entrega.length > 0) {
+          setNewDia(slugDia(cfg.dias_entrega[0]));
+        }
       })
       .catch(() => toast("Error al cargar pedidos recurrentes", "error"))
       .finally(() => setLoading(false));
@@ -141,7 +167,11 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
       await apiClienteFetch(`/api/cliente/recurrentes/${editId}`, {
         method: "PUT",
         body: JSON.stringify({
-          dia_entrega: rec?.dia_entrega,
+          // `dia_entrega` NO se reenvia: este formulario solo cambia cantidad
+          // y activo, y el campo es opcional en el PUT. Mandarlo igual hacia
+          // que editar la cantidad de una plantilla cuyo dia ya no admite el
+          // cliente (las "huerfanas" que la lista muestra aparte) devolviera
+          // 422, dejando como unica salida borrarla.
           activo: editActivo,
           lineas: rec?.lineas.map((l) => ({
             producto_id: l.producto_id,
@@ -179,8 +209,18 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
     }
   };
 
-  const miercoles = recurrentes.filter((r) => r.dia_entrega === "miercoles");
-  const sabados = recurrentes.filter((r) => r.dia_entrega === "sabado");
+  // Un grupo por dia que admita el cliente, en orden de la semana. Los que
+  // tengan un `dia_entrega` fuera de esa lista (una plantilla vieja de un
+  // cliente al que luego le cambiaron los dias) van al final en vez de
+  // desaparecer de la pantalla: el cliente tiene que poder verlos para
+  // borrarlos.
+  const diasVisibles = dias?.dias_entrega ?? DIAS_ENTREGA_FALLBACK;
+  const grupos = diasVisibles.map((iso) => ({
+    titulo: NOMBRE_DIA_ISO[iso],
+    items: recurrentes.filter((r) => r.dia_entrega === slugDia(iso)),
+  }));
+  const slugsVisibles = new Set(diasVisibles.map(slugDia));
+  const huerfanos = recurrentes.filter((r) => !slugsVisibles.has(r.dia_entrega));
 
   const renderRow = (rec: PedidoRecurrente) => {
     if (editId === rec.id) {
@@ -338,7 +378,7 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
 
         <p className="text-sm text-warm-gray mb-6">
           Los pedidos recurrentes se generan automáticamente cada semana en el
-          día que elijas (miércoles o sábado).
+          día que elijas. Entregamos {dias?.dias_entrega_texto ?? DIAS_ENTREGA_TEXTO_FALLBACK}.
         </p>
 
         {/* Create form */}
@@ -385,13 +425,14 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
                   </label>
                   <select
                     value={newDia}
-                    onChange={(e) =>
-                      setNewDia(e.target.value as "miercoles" | "sabado")
-                    }
+                    onChange={(e) => setNewDia(e.target.value)}
                     className="px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30 min-h-[42px]"
                   >
-                    <option value="miercoles">Miércoles</option>
-                    <option value="sabado">Sábado</option>
+                    {diasVisibles.map((iso) => (
+                      <option key={iso} value={slugDia(iso)}>
+                        {NOMBRE_DIA_ISO[iso]}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -420,8 +461,10 @@ function RecurrentesContent({ cliente }: { cliente: Cliente }) {
           <p className="text-warm-gray text-center py-12">Cargando...</p>
         ) : (
           <>
-            {renderGroup(DIA_LABELS.miercoles, miercoles)}
-            {renderGroup(DIA_LABELS.sabado, sabados)}
+            {grupos.map((g) => (
+              <div key={g.titulo}>{renderGroup(g.titulo, g.items)}</div>
+            ))}
+            {huerfanos.length > 0 && renderGroup("Otros días", huerfanos)}
           </>
         )}
       </main>

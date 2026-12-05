@@ -16,6 +16,7 @@ from app.models import (
 )
 from app.schemas import PedidoClienteOut
 from app.services.avisos_pedido import avisar_pedido_nuevo
+from app.services.dias_entrega import describir, dias_de
 from app.services.pedido_express import (
     DIAS_ANTICIPACION_NORMAL,
     RECARGO_EXPRESS_PCT,
@@ -27,8 +28,6 @@ from app.services.pedidos_vista import construir_pedido_out, historial_de_client
 
 router = APIRouter(prefix="/api/cliente/pedidos", tags=["pedidos-clientes"])
 
-# Wednesday=2, Saturday=5  (Python weekday: Mon=0 … Sun=6)
-VALID_DELIVERY_DAYS = {2, 5}
 VALID_ESTADOS = {"pendiente", "confirmado", "en_preparacion", "listo", "entregado"}
 
 
@@ -62,10 +61,14 @@ def create_pedido(
     db: Session = Depends(get_db),
     hoy: date = Depends(_hoy),
 ):
-    if data.fecha_entrega.weekday() not in VALID_DELIVERY_DAYS:
+    dias = dias_de(cliente.id)
+    if data.fecha_entrega.isoweekday() not in dias:
         raise HTTPException(
             status_code=422,
-            detail="La fecha de entrega debe ser miércoles o sábado",
+            # "debe caer en" y no "debe ser": `describir()` redacta una lista
+            # ("miércoles y sábado") o un rango ("de lunes a sábado"), y
+            # "debe ser miércoles y sábado" suena a que hacen falta los dos.
+            detail=f"La fecha de entrega debe caer en un día de reparto: {describir(dias)}",
         )
 
     # Hasta el 2026-11-07 esto no se validaba en el servidor: la regla de las
@@ -160,6 +163,15 @@ class _ConfigPedidosOut(BaseModel):
     recargo_express_pct: float
     dias_anticipacion_normal: int
     hoy: date
+    # Dias ISO (lunes=1 ... domingo=7) en que ESTE cliente puede recibir. Van
+    # ordenados para que el texto que arma el portal salga siempre igual.
+    dias_entrega: list[int]
+    # Ya redactado por el backend ("miércoles y sábado", "de lunes a sábado").
+    # El portal no lo compone: el mismo texto se usa en el mensaje de error de
+    # `create_pedido` y en el mail de aprobacion, y tres redacciones distintas
+    # de la misma regla es como se le acaba diciendo al cliente una cosa en la
+    # pantalla y otra en el correo.
+    dias_entrega_texto: str
 
 
 @router.get("/config", response_model=_ConfigPedidosOut)
@@ -173,6 +185,12 @@ def get_config_pedidos(
     numero va a cambiar, y una copia en el navegador es una copia que el dia
     del cambio sigue diciendo 5 mientras el servidor ya cobra 7.
 
+    Los dias de entrega viajan por el mismo motivo y desde que dejaron de ser
+    iguales para todos: el calendario del portal los tenia escritos
+    (`dow === 3 || dow === 6`) y asi no hay forma de que un cliente con
+    reparto diario vea sus dias. Son ISO (lunes=1); el navegador convierte su
+    propio `getDay()` al recibirlos.
+
     `hoy` viaja tambien a proposito: si el calendario clasificara los dias con
     el reloj del dispositivo, un cliente con la hora mal puesta -- o
     simplemente en otro huso -- veria habilitadas fechas que el backend va a
@@ -182,10 +200,13 @@ def get_config_pedidos(
     Registrado ANTES de `/{pedido_id}` para que "config" no entre por esa ruta
     e intente parsearse como int.
     """
+    dias = dias_de(cliente.id)
     return _ConfigPedidosOut(
         recargo_express_pct=RECARGO_EXPRESS_PCT,
         dias_anticipacion_normal=DIAS_ANTICIPACION_NORMAL,
         hoy=hoy,
+        dias_entrega=sorted(dias),
+        dias_entrega_texto=describir(dias),
     )
 
 
