@@ -1068,6 +1068,75 @@ Masa Croissant); parece un error viejo, pero moverlas cambia de sitio un product
 en el portal del cliente y Felipe no lo pidió. La grande se creó en "Masas"
 también: tenerlas las dos en el grupo equivocado es mejor que tenerlas separadas.
 
+### Editar lo que lleva un pedido PENDIENTE, y el remito imprimible (2026-12-05)
+
+Dos cosas que llegaron juntas a `/entregas`: poder corregir cantidades y añadir
+productos a un pedido que todavía no salió, y un botón **Remito** que imprime el
+papel que viaja con la mercadería.
+
+**La frontera es `estado != "entregado"`, y es lo único que hace esto seguro.**
+Mientras un pedido está pendiente no tiene ni un `MovimientoStock` contra él
+(verificado en el código: `_aplicar_entrega`/`_aplicar_pedido_portal` solo
+corren al cruzar a `entregado`), así que reemplazar sus líneas no toca el
+ledger. En cuanto está entregado, la corrección vuelve a ser un script con
+snapshot y rollback — ver la sección siguiente, que es el caso que sí mueve
+stock. El editor esconde el botón y **el backend lo rechaza aparte**; lo
+primero es cortesía, lo segundo es la protección.
+
+- **B2B**: no hizo falta endpoint. `PUT /api/entregas-b2b/{id}` ya aceptaba
+  `lineas` desde siempre y nadie lo llamaba desde la pantalla.
+  **`LineaEntregaB2BIn.precio_unitario` tiene default 0**, así que el editor
+  manda el precio SIEMPRE y explícito: una línea sin precio se guarda a cero y
+  esa entrega desaparece de las ventas sin avisar (ya pasó con 160 líneas).
+- **Portal**: `PUT /api/entregas-b2b/pedido-portal/{id}/lineas`, nuevo. A
+  diferencia de los otros dos endpoints de `pedido-portal/*`, que solo piden
+  estar logueado, este va detrás de `entregas_b2b/edit` — editar lo que lleva
+  un pedido es la misma acción que editar una entrega B2B. El precio **no**
+  viaja desde el navegador: una línea que sobrevive conserva su
+  `precio_unitario_snapshot` (el catálogo pudo subir desde que el cliente
+  compró) y solo un producto nuevo entra al precio de catálogo.
+  `subtotal` y `total` son columnas guardadas y se rehacen a mano; el
+  **`recargo_monto` se conserva tal cual, nunca se recalcula** — se evaluó una
+  vez contra la distancia entre el día del pedido y el de entrega, y
+  re-derivarlo hoy le inventaría al cliente un recargo que no aceptó.
+- `GET /api/entregas-b2b/todas` ahora devuelve `producto_id` por línea y
+  `cliente_id` por fila. Sin el id, el editor tendría que emparejar por nombre
+  contra el catálogo, y los nombres no son clave única.
+
+**El remito: `/entregas/remito/{tipo}/{id}` + `GET /api/entregas-b2b/remito/...`**
+
+- **No lleva precios ni total, y es una decisión** (Felipe, 2026-12-05): el
+  cliente lo firma, se queda una copia y la otra vuelve firmada al obrador. El
+  papel sirve para controlar lo que llegó; la plata va por otro lado. Hay un
+  test que falla si alguien le mete importes. Tampoco lleva dirección, teléfono
+  ni CUIT — se preguntó y la respuesta fue "solo el logo, es un remito".
+- **Dos páginas A4 enteras**, ORIGINAL y DUPLICADO, no dos mitades de una hoja.
+- **El número lleva prefijo de canal** (`B-0042` / `P-0042`) porque `EntregaB2B`
+  y `PedidoCliente` tienen secuencias de id que se solapan: sin él, dos papeles
+  firmados distintos podrían llamarse los dos "Nº 0042".
+- `AppShell` tiene una **tercera rama** para `/entregas/remito`: sin barra
+  lateral ni nav inferior (lo que se ve es lo que sale por la impresora) pero
+  **sí con `AuthGuard`**, porque pide datos a un endpoint autenticado.
+- El papel se imprime **blanco, sin fondo**. La regla de "nada de blanco puro"
+  de más arriba es sobre las tarjetas de la app contra el fondo cálido; un
+  Blanco harina a sangre en A4 es un baño de tóner que en láser sale moteado, y
+  los navegadores ni imprimen fondos por defecto. La marca entra por la tinta.
+- El CSS vive en `globals.css` (`.hoja`, `@page`, `.no-print`). `@page { margin: 0 }`
+  es necesario: sumado al padding de `.hoja` el contenido se salía de página.
+  Y el salto va en `.hoja { break-after: page }` **con `:last-child` exento**, o
+  la última hoja genera una tercera página en blanco.
+
+**Por qué no se generó el PDF en el servidor, que es lo que se pidió primero.**
+Los `.woff2` de `frontend/public/fonts/` son de tipo **`OTTO` (curvas CFF)**, y
+las librerías de PDF de Python (reportlab) y de JS (jsPDF) **no saben incrustar
+eso**: habría que convertir los contornos a TrueType, que los deforma. El
+navegador las incrusta tal cual porque ya las tiene cargadas. Así que el botón
+abre la hoja y lanza `window.print()`, donde el diálogo ofrece impresora **o**
+"Guardar como PDF" — las dos salidas que se querían, y la más fiel al manual.
+Comprobado generando el PDF: 2 páginas exactas y las tipografías de marca
+dentro. Si alguien retoma la idea del PDF de servidor, el problema a resolver
+es ese, no la librería.
+
 ### Editar las líneas de un pedido del portal ya entregado (2026-12-01)
 
 **No hay endpoint para esto.** Un `PedidoCliente` solo admite cambiar estado y

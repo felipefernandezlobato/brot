@@ -5,7 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/Toast";
 import { PermissionGate } from "@/components/PermissionGate";
-import { formatARS, formatDate, parseCantidad } from "@/lib/format";
+import { formatARS, formatDate, limpiarCantidad, parseCantidad } from "@/lib/format";
 
 interface ClienteB2B {
   id: number;
@@ -32,14 +32,38 @@ interface ProductoCatalogo {
 interface EntregaUnificada {
   id: number;
   tipo: "b2b" | "portal";
+  cliente_id: number;
   cliente_nombre: string;
   fecha_entrega: string;
   estado: string;
   notas: string | null;
   total: number;
-  lineas: { producto_nombre: string; cantidad: number; precio_unitario: number }[];
+  lineas: {
+    producto_id: number;
+    producto_nombre: string;
+    cantidad: number;
+    precio_unitario: number;
+  }[];
 }
 
+
+// Una linea mientras se edita. Las cantidades viajan como texto hasta el
+// submit: el usuario escribe "1," o "0." a mitad de tipear, y guardar eso con
+// parseFloat da NaN -> null -> 422 de Pydantic sin decir en que producto.
+// `parseCantidad` (lib/format) es el unico sitio donde un numero tecleado se
+// interpreta.
+interface LineaEditable {
+  producto_id: number;
+  cantidad: string;
+  precio: string;
+}
+
+// Un pedido solo se puede editar mientras no haya salido. Una vez entregado
+// tiene movimientos de stock contra el, y rehacerlos es el incidente del
+// 13/10/2026 que CLAUDE.md documenta (reaplicar un registro anterior a un
+// conteo infla la estanteria sin vuelta atras). El backend tambien lo rechaza
+// para el portal; esconder el boton es la mitad amable, no la proteccion.
+const sePuedeEditar = (e: EntregaUnificada) => e.estado !== "entregado";
 
 type Tab = "calendario" | "entregas" | "historial";
 const TABS: { key: Tab; label: string }[] = [
@@ -121,7 +145,42 @@ function useAccionesEntrega(onReload: () => void) {
       "Error al cambiar la fecha",
     );
 
-  return { saving, updateEstado, deleteEntrega, updateFecha };
+  // Reemplaza las lineas de un pedido PENDIENTE. Los dos canales van por
+  // endpoints distintos y mandan cosas distintas a proposito:
+  //
+  //  - b2b:    el precio viaja en cada linea y es OBLIGATORIO mandarlo.
+  //            `LineaEntregaB2BIn.precio_unitario` tiene default 0, asi que
+  //            una linea sin precio se guarda a cero y esa entrega sale de
+  //            las ventas sin avisar. Ya paso: 160 lineas facturadas a 0.
+  //  - portal: el precio NO se manda. El backend conserva el snapshot con el
+  //            que el cliente compro, y solo cae al precio de catalogo para
+  //            un producto que antes no estaba en el pedido.
+  const guardarLineas = (e: EntregaUnificada, lineas: LineaEditable[]) => {
+    const ruta = e.tipo === "b2b"
+      ? `/api/entregas-b2b/${e.id}`
+      : `/api/entregas-b2b/pedido-portal/${e.id}/lineas`;
+    const body = e.tipo === "b2b"
+      ? {
+          lineas: lineas.map((l) => ({
+            producto_id: l.producto_id,
+            cantidad: parseCantidad(l.cantidad),
+            precio_unitario: parseCantidad(l.precio) ?? 0,
+          })),
+        }
+      : {
+          lineas: lineas.map((l) => ({
+            producto_id: l.producto_id,
+            cantidad: parseCantidad(l.cantidad),
+          })),
+        };
+    return correr(
+      () => apiFetch(ruta, { method: "PUT", body: JSON.stringify(body) }),
+      "Pedido actualizado",
+      "Error al guardar los productos",
+    );
+  };
+
+  return { saving, updateEstado, deleteEntrega, updateFecha, guardarLineas };
 }
 
 function PieEntrega({
@@ -246,13 +305,262 @@ function PieEntrega({
           </div>
         )}
       </div>
-      <button
-        onClick={() => onDelete(e)}
-        disabled={saving}
-        className="px-3 py-1.5 text-red-600 text-xs hover:bg-red-50 rounded-lg transition-colors min-h-[36px]"
-      >
-        Eliminar
-      </button>
+      <div className="flex items-center gap-1">
+        {/* Pestana nueva y no navegacion: el remito se imprime y se vuelve a
+            lo que estabas haciendo, sin perder la tarjeta abierta ni el dia
+            seleccionado del calendario. */}
+        <a
+          href={`/entregas/remito/${e.tipo}/${e.id}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-3 py-1.5 text-brot text-xs font-medium hover:bg-brot/10 rounded-lg transition-colors min-h-[36px] flex items-center"
+        >
+          Remito
+        </a>
+        <button
+          onClick={() => onDelete(e)}
+          disabled={saving}
+          className="px-3 py-1.5 text-red-600 text-xs hover:bg-red-50 rounded-lg transition-colors min-h-[36px]"
+        >
+          Eliminar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Cuerpo de una tarjeta desplegada: la lista de productos (en lectura o en
+// edicion) y la barra de acciones. Lo comparten TabCalendario y TabEntregas,
+// que antes tenian la misma tabla copiada en los dos sitios.
+function DetalleEntrega({
+  e,
+  productos,
+  saving,
+  onEstado,
+  onFecha,
+  onDelete,
+  onGuardarLineas,
+}: {
+  e: EntregaUnificada;
+  productos: ProductoCatalogo[];
+  saving: boolean;
+  onEstado: (e: EntregaUnificada, estado: string) => void;
+  onFecha: (e: EntregaUnificada, fecha: string) => Promise<boolean>;
+  onDelete: (e: EntregaUnificada) => void;
+  onGuardarLineas: (e: EntregaUnificada, lineas: LineaEditable[]) => Promise<boolean>;
+}) {
+  const { toast } = useToast();
+  const [editando, setEditando] = useState(false);
+  const [borrador, setBorrador] = useState<LineaEditable[]>([]);
+  const [guardando, setGuardando] = useState(false);
+
+  const editable = sePuedeEditar(e);
+  const prodMap = useMemo(() => new Map(productos.map((p) => [p.id, p])), [productos]);
+  const nombreDe = (id: number) => prodMap.get(id)?.nombre ?? `#${id}`;
+
+  const abrirEditor = () => {
+    setBorrador(e.lineas.map((l) => ({
+      producto_id: l.producto_id,
+      cantidad: String(l.cantidad),
+      precio: l.precio_unitario ? String(l.precio_unitario) : "",
+    })));
+    setEditando(true);
+  };
+
+  const cambiar = (idx: number, campo: keyof LineaEditable, valor: string | number) =>
+    setBorrador((prev) => prev.map((l, i) => (i === idx ? { ...l, [campo]: valor } : l)));
+
+  // Elegir producto arrastra su PVP del catalogo, igual que en el formulario
+  // de Nueva Entrega y por el mismo motivo: una linea b2b sin precio se
+  // guarda a 0 y desaparece de las ventas.
+  const elegirProducto = (idx: number, productoId: number) => {
+    const p = prodMap.get(productoId);
+    setBorrador((prev) => prev.map((l, i) => (i === idx
+      ? { ...l, producto_id: productoId, precio: p?.precio ? String(p.precio) : l.precio }
+      : l)));
+  };
+
+  const quitar = (idx: number) => setBorrador((prev) => prev.filter((_, i) => i !== idx));
+
+  const agregar = () => {
+    const libre = productos.find((p) => !borrador.some((l) => l.producto_id === p.id));
+    if (!libre) {
+      toast("Ya están todos los productos del catálogo", "error");
+      return;
+    }
+    setBorrador((prev) => [...prev, {
+      producto_id: libre.id,
+      cantidad: "",
+      precio: libre.precio ? String(libre.precio) : "",
+    }]);
+  };
+
+  const guardar = async () => {
+    if (guardando) return;
+    if (borrador.length === 0) {
+      toast("El pedido tiene que llevar al menos un producto", "error");
+      return;
+    }
+    // Nombrar al culpable: con diez lineas en pantalla, "cantidad invalida" a
+    // secas obliga a buscarla a ojo.
+    const malas = borrador.filter((l) => {
+      const n = parseCantidad(l.cantidad);
+      return n === null || n <= 0;
+    });
+    if (malas.length > 0) {
+      toast(`Cantidad vacía o inválida en: ${malas.map((l) => nombreDe(l.producto_id)).join(", ")}`, "error");
+      return;
+    }
+    const duplicados = borrador.length !== new Set(borrador.map((l) => l.producto_id)).size;
+    if (duplicados) {
+      toast("Hay un producto repetido en el pedido", "error");
+      return;
+    }
+    setGuardando(true);
+    const ok = await onGuardarLineas(e, borrador);
+    setGuardando(false);
+    // Si fallo, el editor queda abierto con lo tecleado dentro.
+    if (ok) setEditando(false);
+  };
+
+  if (editando) {
+    return (
+      <div className="border-t border-cream-dark">
+        <div className="p-4 space-y-2">
+          {/* En un telefono (390px) los cuatro controles en una fila dejaban
+              el nombre del producto en "Medi...", que no sirve para elegir
+              nada. Con `flex-wrap` + `w-full` el select se lleva la primera
+              linea entero y cantidad/precio/quitar bajan a la segunda; a
+              partir de `sm` vuelven todos a la misma fila. */}
+          {borrador.map((l, idx) => (
+            <div
+              key={idx}
+              className="flex flex-wrap gap-2 items-center pb-2 border-b border-cream-dark/50 sm:pb-0 sm:border-0 sm:flex-nowrap"
+            >
+              <select
+                value={l.producto_id}
+                onChange={(ev) => elegirProducto(idx, parseInt(ev.target.value))}
+                disabled={guardando}
+                className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-2.5 border border-cream-dark rounded-lg text-sm bg-card focus:outline-none focus:ring-2 focus:ring-brot/30 min-h-[44px]"
+              >
+                {productos.map((p) => (
+                  <option
+                    key={p.id}
+                    value={p.id}
+                    disabled={p.id !== l.producto_id && borrador.some((o) => o.producto_id === p.id)}
+                  >
+                    {p.nombre}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="Cant."
+                value={l.cantidad}
+                onChange={(ev) => cambiar(idx, "cantidad", limpiarCantidad(ev.target.value))}
+                disabled={guardando}
+                className="flex-1 min-w-0 sm:flex-none sm:w-20 px-3 py-2.5 border border-cream-dark rounded-lg text-sm text-right focus:outline-none focus:ring-2 focus:ring-brot/30 min-h-[44px] tabular-nums"
+              />
+              {/* El precio solo se toca en las entregas del obrador. En un
+                  pedido del portal el importe es el que el cliente acepto al
+                  comprar, y el backend lo conserva. */}
+              {e.tipo === "b2b" && (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Precio"
+                  value={l.precio}
+                  onChange={(ev) => cambiar(idx, "precio", limpiarCantidad(ev.target.value))}
+                  disabled={guardando}
+                  title="Precio unitario. Se rellena solo con el PVP del catálogo."
+                  className={`flex-1 min-w-0 sm:flex-none sm:w-24 px-3 py-2.5 border rounded-lg text-sm text-right focus:outline-none focus:ring-2 focus:ring-brot/30 min-h-[44px] tabular-nums ${
+                    (parseCantidad(l.precio) ?? 0) <= 0 ? "border-amber-400 bg-amber-50" : "border-cream-dark"
+                  }`}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => quitar(idx)}
+                disabled={guardando}
+                className="p-2 text-warm-gray hover:text-red-500 transition-colors disabled:opacity-30 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                title="Quitar producto"
+              >
+                x
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={agregar}
+            disabled={guardando}
+            className="text-sm text-brot hover:text-brot-dark transition-colors disabled:opacity-50"
+          >
+            + Agregar producto
+          </button>
+        </div>
+        <div className="px-4 py-3 border-t border-cream-dark flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setEditando(false)}
+            disabled={guardando}
+            className="px-3 py-1.5 text-warm-gray text-xs hover:text-text rounded-lg transition-colors min-h-[36px]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={guardar}
+            disabled={guardando}
+            className="px-4 py-1.5 bg-brot text-white text-xs font-medium rounded-lg hover:bg-brot-dark transition-colors disabled:opacity-50 min-h-[36px]"
+          >
+            {guardando ? "Guardando..." : "Guardar productos"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-cream-dark">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="bg-cream/30">
+            <th className="text-left px-4 py-2 font-medium text-warm-gray">Producto</th>
+            <th className="text-right px-4 py-2 font-medium text-warm-gray">Cantidad</th>
+          </tr>
+        </thead>
+        <tbody>
+          {e.lineas.map((l, idx) => (
+            <tr key={idx} className={idx < e.lineas.length - 1 ? "border-b border-cream-dark" : ""}>
+              <td className="px-4 py-2 text-text">{l.producto_nombre}</td>
+              <td className="px-4 py-2 text-right font-medium text-text tabular-nums">{l.cantidad}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {editable && (
+        <PermissionGate module="entregas_b2b" action="edit">
+          <div className="px-4 pt-2">
+            <button
+              type="button"
+              onClick={abrirEditor}
+              className="text-sm text-brot hover:text-brot-dark transition-colors"
+            >
+              Editar productos
+            </button>
+          </div>
+        </PermissionGate>
+      )}
+
+      <PieEntrega
+        e={e}
+        saving={saving}
+        onEstado={onEstado}
+        onFecha={onFecha}
+        onDelete={onDelete}
+      />
     </div>
   );
 }
@@ -323,7 +631,7 @@ export default function EntregasPage() {
       ) : (
         <>
           {tab === "calendario" && (
-            <TabCalendario entregas={todasEntregas} onReload={load} />
+            <TabCalendario entregas={todasEntregas} productos={productos} onReload={load} />
           )}
           {tab === "entregas" && (
             <TabEntregas entregas={todasEntregas} clientes={clientes} productos={productos} onReload={load} />
@@ -341,9 +649,11 @@ export default function EntregasPage() {
 
 function TabCalendario({
   entregas,
+  productos,
   onReload,
 }: {
   entregas: EntregaUnificada[];
+  productos: ProductoCatalogo[];
   onReload: () => void;
 }) {
   const now = new Date();
@@ -408,7 +718,8 @@ function TabCalendario({
       .sort((a, b) => a.fecha_entrega.localeCompare(b.fecha_entrega));
   }, [entregas]);
 
-  const { saving, updateEstado, deleteEntrega, updateFecha } = useAccionesEntrega(onReload);
+  const { saving, updateEstado, deleteEntrega, updateFecha, guardarLineas } =
+    useAccionesEntrega(onReload);
 
   const entregaKey = (e: EntregaUnificada) => `${e.tipo}-${e.id}`;
 
@@ -516,32 +827,15 @@ function TabCalendario({
                   </button>
 
                   {expanded && (
-                    <div className="border-t border-cream-dark">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="bg-cream/30">
-                            <th className="text-left px-4 py-2 font-medium text-warm-gray">Producto</th>
-                            <th className="text-right px-4 py-2 font-medium text-warm-gray">Cantidad</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {e.lineas.map((l, idx) => (
-                            <tr key={idx} className={idx < e.lineas.length - 1 ? "border-b border-cream-dark" : ""}>
-                              <td className="px-4 py-2 text-text">{l.producto_nombre}</td>
-                              <td className="px-4 py-2 text-right font-medium text-text tabular-nums">{l.cantidad}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-
-                      <PieEntrega
-                        e={e}
-                        saving={saving}
-                        onEstado={updateEstado}
-                        onFecha={updateFecha}
-                        onDelete={deleteEntrega}
-                      />
-                    </div>
+                    <DetalleEntrega
+                      e={e}
+                      productos={productos}
+                      saving={saving}
+                      onEstado={updateEstado}
+                      onFecha={updateFecha}
+                      onDelete={deleteEntrega}
+                      onGuardarLineas={guardarLineas}
+                    />
                   )}
                 </div>
               );
@@ -692,7 +986,8 @@ function TabEntregas({
 
   const entregaKey = (e: EntregaUnificada) => `${e.tipo}-${e.id}`;
 
-  const { saving, updateEstado, deleteEntrega, updateFecha } = useAccionesEntrega(onReload);
+  const { saving, updateEstado, deleteEntrega, updateFecha, guardarLineas } =
+    useAccionesEntrega(onReload);
 
   return (
     <div className="space-y-3">
@@ -805,32 +1100,15 @@ function TabEntregas({
               </button>
 
               {expanded && (
-                <div className="border-t border-cream-dark">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-cream/30">
-                        <th className="text-left px-4 py-2 font-medium text-warm-gray">Producto</th>
-                        <th className="text-right px-4 py-2 font-medium text-warm-gray">Cantidad</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {e.lineas.map((l, idx) => (
-                        <tr key={idx} className={idx < e.lineas.length - 1 ? "border-b border-cream-dark" : ""}>
-                          <td className="px-4 py-2 text-text">{l.producto_nombre}</td>
-                          <td className="px-4 py-2 text-right font-medium text-text tabular-nums">{l.cantidad}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <PieEntrega
-                    e={e}
-                    saving={saving}
-                    onEstado={updateEstado}
-                    onFecha={updateFecha}
-                    onDelete={deleteEntrega}
-                  />
-                </div>
+                <DetalleEntrega
+                  e={e}
+                  productos={productos}
+                  saving={saving}
+                  onEstado={updateEstado}
+                  onFecha={updateFecha}
+                  onDelete={deleteEntrega}
+                  onGuardarLineas={guardarLineas}
+                />
               )}
             </div>
           );

@@ -276,8 +276,14 @@ def list_todas_entregas(
             # que una linea sin precio (el formulario las permite, avisando)
             # reventaba el endpoint entero con un TypeError.
             "total": total_entrega(e),
+            "cliente_id": e.cliente_b2b_id,
+            # `producto_id` esta aca porque el editor de lineas de /entregas
+            # necesita mandar de vuelta el id, no el nombre. Sin el habria que
+            # resolverlo por nombre contra el catalogo, y los nombres no son
+            # clave unica (ver la seccion de catalogo vs recetas en CLAUDE.md).
             "lineas": [
                 {
+                    "producto_id": l.producto_id,
                     "producto_nombre": productos_map.get(l.producto_id, f"#{l.producto_id}"),
                     "cantidad": l.cantidad,
                     "precio_unitario": l.precio_unitario,
@@ -294,8 +300,10 @@ def list_todas_entregas(
             "estado": p.estado,
             "notas": p.notas,
             "total": p.total,
+            "cliente_id": p.cliente_id,
             "lineas": [
                 {
+                    "producto_id": l.producto_id,
                     "producto_nombre": productos_map.get(l.producto_id, f"#{l.producto_id}"),
                     "cantidad": l.cantidad,
                     "precio_unitario": l.precio_unitario_snapshot,
@@ -304,6 +312,80 @@ def list_todas_entregas(
             ],
         })
     return result
+
+
+# NOTE: must be declared before /{entrega_id}, same reason as /todas and
+# /volumen -- FastAPI matches in declaration order and would otherwise read
+# "remito" as an entrega id.
+@router.get("/remito/{tipo}/{registro_id}")
+def get_remito(
+    tipo: str,
+    registro_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Exactly what the printed delivery note shows, and nothing else.
+
+    Deliberately NOT built on /todas: that one loads every entrega and every
+    portal order ever, with all their lines, to print one sheet.
+
+    **No prices and no total.** A remito is the paper that travels with the
+    goods and comes back signed -- the customer checks what arrived, not what
+    it costs. Leaving money off it is a decision (Felipe, 2026-12-05), not an
+    oversight, so don't "complete" this payload with importes later.
+
+    The number carries a channel prefix because `EntregaB2B` and
+    `PedidoCliente` have separate id sequences that overlap: without it two
+    different signed papers could both be "Nº 0042".
+    """
+    if tipo not in ("b2b", "portal"):
+        raise HTTPException(status_code=404, detail="Tipo de remito invalido")
+
+    if tipo == "b2b":
+        registro = (
+            db.query(EntregaB2B)
+            .options(joinedload(EntregaB2B.lineas))
+            .filter(EntregaB2B.id == registro_id)
+            .first()
+        )
+        if not registro:
+            raise HTTPException(status_code=404, detail="Entrega no encontrada")
+        cliente = db.get(ClienteB2B, registro.cliente_b2b_id)
+    else:
+        registro = (
+            db.query(PedidoCliente)
+            .options(joinedload(PedidoCliente.lineas), joinedload(PedidoCliente.cliente))
+            .filter(PedidoCliente.id == registro_id)
+            .first()
+        )
+        if not registro:
+            raise HTTPException(status_code=404, detail="Pedido no encontrado")
+        cliente = registro.cliente
+
+    ids = {l.producto_id for l in registro.lineas}
+    nombres = {
+        p.id: p.nombre
+        for p in db.query(ProductoCatalogo).filter(ProductoCatalogo.id.in_(ids)).all()
+    } if ids else {}
+
+    lineas = [
+        {
+            "producto_nombre": nombres.get(l.producto_id, f"#{l.producto_id}"),
+            "cantidad": l.cantidad,
+        }
+        for l in registro.lineas
+    ]
+
+    return {
+        "numero": f"{'B' if tipo == 'b2b' else 'P'}-{registro_id:04d}",
+        "tipo": tipo,
+        "cliente_nombre": cliente.nombre if cliente else "",
+        "fecha_entrega": str(registro.fecha_entrega),
+        "estado": registro.estado,
+        "notas": registro.notas,
+        "lineas": lineas,
+        "total_unidades": sum(l["cantidad"] for l in lineas),
+    }
 
 
 def _ref_pedido_portal(db: Session, pedido: PedidoCliente) -> str:
@@ -413,6 +495,110 @@ def delete_pedido_portal(
     db.delete(pedido)
     db.commit()
     return {"ok": True}
+
+
+class LineaPedidoPortalIn(BaseModel):
+    producto_id: int
+    cantidad: float
+
+
+class LineasPedidoPortalUpdate(BaseModel):
+    lineas: list[LineaPedidoPortalIn]
+
+
+@router.put("/pedido-portal/{pedido_id}/lineas")
+def update_lineas_pedido_portal(
+    pedido_id: int,
+    body: LineasPedidoPortalUpdate,
+    user: User = require_permission("entregas_b2b", "edit"),
+    db: Session = Depends(get_db),
+):
+    """Replace a PENDING portal order's lines.
+
+    The portal side had no line editor at all: a `PedidoCliente` could only
+    change estado or be deleted whole, so a customer who mistyped a quantity
+    meant either living with it or losing the order. (`PedidoClienteUpdate`
+    exists in schemas.py but nothing has ever imported it.)
+
+    **Refuses anything already `entregado`, and that is the whole safety
+    story.** A delivered order has `MovimientoStock` rows against it, so
+    changing its lines means revert + re-apply -- and CLAUDE.md documents, from
+    a real incident on 2026-10-13, that re-applying a record dated before a
+    later physical count inflates the shelf with no way back. Correcting a
+    delivered order stays a script with a snapshot and a rollback
+    (`scripts/corregir_bandas_olula.py` is the worked example). While the order
+    is pending nothing has moved, so swapping the lines touches no ledger.
+
+    Unlike the two neighbouring portal endpoints, which only ask for a login,
+    this one is behind `entregas_b2b/edit` -- the same permission that guards
+    editing a B2B delivery, which is the equivalent action.
+    """
+    from app.models import LineaPedidoCliente
+
+    pedido = (
+        db.query(PedidoCliente)
+        .options(joinedload(PedidoCliente.lineas))
+        .filter(PedidoCliente.id == pedido_id)
+        .first()
+    )
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    if pedido.estado == "entregado":
+        raise HTTPException(
+            status_code=422,
+            detail="No se puede editar un pedido ya entregado: habria que mover stock.",
+        )
+    if not body.lineas:
+        raise HTTPException(status_code=422, detail="El pedido debe tener al menos un producto")
+
+    # Price comes from the catalog, never from the client: this is an employee
+    # correcting what the customer asked for, not a renegotiation. Lines that
+    # survive the edit keep the snapshot they were sold at, so a catalog price
+    # change since the order was placed cannot silently reprice them.
+    snapshot_previo = {l.producto_id: l.precio_unitario_snapshot for l in pedido.lineas}
+
+    nuevas = []
+    for entrada in body.lineas:
+        cat = db.get(ProductoCatalogo, entrada.producto_id)
+        if not cat:
+            raise HTTPException(
+                status_code=422, detail=f"Producto {entrada.producto_id} no encontrado",
+            )
+        precio = snapshot_previo.get(entrada.producto_id)
+        if precio is None:
+            precio = cat.precio or 0
+        nuevas.append((entrada.producto_id, entrada.cantidad, precio))
+
+    for vieja in list(pedido.lineas):
+        db.delete(vieja)
+    db.flush()
+
+    subtotal_productos = 0.0
+    for producto_id, cantidad, precio in nuevas:
+        subtotal = round(cantidad * precio, 2)
+        subtotal_productos += subtotal
+        db.add(LineaPedidoCliente(
+            pedido_cliente_id=pedido.id,
+            producto_id=producto_id,
+            cantidad=cantidad,
+            precio_unitario_snapshot=precio,
+            subtotal=subtotal,
+        ))
+
+    # `subtotal` and `total` are stored columns -- nothing recomputes them, so
+    # skipping this leaves the order showing the old amount forever.
+    #
+    # `recargo_monto` is deliberately kept as stored, NOT recomputed. The
+    # express surcharge is evaluated once against the gap between "today" and
+    # the delivery date at the moment the customer ordered (services/
+    # pedido_express.py). Re-deriving it now would charge, or refund, a
+    # surcharge based on today's date -- a correction typed inside the 48h
+    # window would invent one that the customer never agreed to.
+    pedido.total = round(round(subtotal_productos, 2) + pedido.recargo_monto, 2)
+
+    db.commit()
+    db.refresh(pedido, ["lineas"])
+    return {"id": pedido.id, "total": pedido.total, "lineas": len(pedido.lineas)}
 
 
 # NOTE: /volumen must be declared before /{entrega_id} so FastAPI matches the

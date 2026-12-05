@@ -186,3 +186,59 @@ html {
 input, select, textarea {
   font-size: max(16px, 1rem);
 }
+
+/* ── Remito imprimible (/entregas/remito/...) ──────────────────────────────
+   Una hoja A4 de verdad, no una pantalla que se imprime como se deje.
+   `.hoja` fija el tamano en mm para que lo que se ve en el navegador sea lo
+   que sale por la impresora, y `@page { margin: 0 }` evita que el navegador
+   anada SU margen encima del padding de la hoja -- sumados, el contenido se
+   iba de pagina y partia la tabla en dos.
+
+   El papel va BLANCO a proposito: ver el comentario de cabecera de la pagina
+   del remito. La marca entra por la tinta, no por un fondo a sangre. */
+.hoja {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 16mm 18mm;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+/* En pantalla, las dos hojas se ven como folios sobre el escritorio. */
+@media screen {
+  .remito-root {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    padding-bottom: 3rem;
+  }
+  .remito-root .hoja {
+    box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  html, body {
+    background: #fff;
+  }
+  .no-print {
+    display: none !important;
+  }
+  /* ORIGINAL y DUPLICADO son dos folios separados, no uno que se corta.
+     `:last-child` y no `.hoja { break-after }` a secas: con el segundo, la
+     ultima hoja genera una tercera pagina en blanco. */
+  .hoja {
+    break-after: page;
+    box-shadow: none;
+  }
+  .hoja:last-child {
+    break-after: auto;
+  }
+}
