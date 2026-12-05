@@ -187,7 +187,7 @@ input, select, textarea {
   font-size: max(16px, 1rem);
 }
 
-/* ── Remito imprimible (/entregas/remito/...) ──────────────────────────────
+/* ── Hojas imprimibles (/entregas/remito/... y /entregas/factura/...) ──────
    Una hoja A4 de verdad, no una pantalla que se imprime como se deje.
    `.hoja` fija el tamano en mm para que lo que se ve en el navegador sea lo
    que sale por la impresora, y `@page { margin: 0 }` evita que el navegador
@@ -206,16 +206,24 @@ input, select, textarea {
   box-sizing: border-box;
 }
 
-/* En pantalla, las dos hojas se ven como folios sobre el escritorio. */
+/* En pantalla, las hojas se ven como folios sobre el escritorio.
+   `.hoja-root` y no `.remito-root`: el estilo es de cualquier papel
+   imprimible, y desde el 2026-12-05 hay dos (remito y factura). */
 @media screen {
-  .remito-root {
+  .hoja-root {
     display: flex;
     flex-direction: column;
-    align-items: center;
+    /* `safe center`, no `center` a secas: el folio mide 210mm fijos y en un
+       movil de 390px desborda por los dos lados. Centrado normal, el
+       desbordamiento izquierdo queda FUERA de la zona desplazable y no hay
+       forma de llegar al logo ni al principio de los nombres. Es la misma
+       trampa que el BottomNav con `justify-around`. Con `safe`, en cuanto no
+       entra se comporta como `flex-start` y todo es alcanzable. */
+    align-items: safe center;
     gap: 1.5rem;
     padding-bottom: 3rem;
   }
-  .remito-root .hoja {
+  .hoja-root .hoja {
     box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
   }
 }
@@ -231,9 +239,10 @@ input, select, textarea {
   .no-print {
     display: none !important;
   }
-  /* ORIGINAL y DUPLICADO son dos folios separados, no uno que se corta.
-     `:last-child` y no `.hoja { break-after }` a secas: con el segundo, la
-     ultima hoja genera una tercera pagina en blanco. */
+  /* Las hojas del remito (ORIGINAL y DUPLICADO) son dos folios separados, no
+     uno que se corta. `:last-child` y no `.hoja { break-after }` a secas: con
+     el segundo, la ultima hoja genera una pagina extra en blanco -- y eso
+     tambien alcanza a la factura, que es de una sola hoja. */
   .hoja {
     break-after: page;
     box-shadow: none;

@@ -21,7 +21,22 @@ interface ClienteB2B {
   notas: string | null;
   dia_entrega_preferido: string | null;
   is_active: boolean;
+  // Solo los usa la factura imprimible. Nullable los dos: la mayoria de las
+  // fichas existen desde antes y se van completando.
+  cuit: string | null;
+  condicion_iva: string | null;
 }
+
+/* Las categorias de ARCA que puede tener un cliente de esta panaderia. Un
+   desplegable y no texto libre: es un dato que se imprime en la factura, y
+   "resp. inscripto" / "RI" / "Responsable Inscripto" escritos a mano en
+   fichas distintas serian el mismo estado con tres caras. */
+const CONDICIONES_IVA = [
+  "Responsable Inscripto",
+  "Monotributista",
+  "Exento",
+  "Consumidor Final",
+];
 
 const EMPTY_FORM = {
   nombre: "",
@@ -31,6 +46,8 @@ const EMPTY_FORM = {
   direccion: "",
   notas: "",
   dia_entrega_preferido: "",
+  cuit: "",
+  condicion_iva: "",
 };
 
 type FormState = typeof EMPTY_FORM;
@@ -117,6 +134,37 @@ function ClienteForm({
             placeholder="Ej: Lunes, Miércoles"
             className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
           />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-warm-gray mb-1">CUIT</label>
+          <input
+            type="text"
+            value={form.cuit}
+            onChange={(e) => onChange({ ...form, cuit: e.target.value })}
+            placeholder="30-71234567-9"
+            inputMode="numeric"
+            className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-brot/30"
+          />
+          <p className="text-[11px] text-warm-gray mt-1">
+            Solo para la factura. Sin él, el papel sale avisando que falta.
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-warm-gray mb-1">
+            Condición frente al IVA
+          </label>
+          <select
+            value={form.condicion_iva}
+            onChange={(e) => onChange({ ...form, condicion_iva: e.target.value })}
+            className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
+          >
+            <option value="">Sin especificar</option>
+            {CONDICIONES_IVA.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
 
         <div className="sm:col-span-2">
@@ -210,6 +258,8 @@ export default function ClientesB2BPage() {
           contacto: newForm.contacto || null,
           telefono: newForm.telefono || null,
           direccion: newForm.direccion || null,
+          cuit: newForm.cuit || null,
+          condicion_iva: newForm.condicion_iva || null,
           notas: newForm.notas || null,
           dia_entrega_preferido: newForm.dia_entrega_preferido || null,
           is_active: true,
@@ -299,6 +349,8 @@ export default function ClientesB2BPage() {
       contacto: c.contacto ?? "",
       telefono: c.telefono ?? "",
       direccion: c.direccion ?? "",
+      cuit: c.cuit ?? "",
+      condicion_iva: c.condicion_iva ?? "",
       notas: c.notas ?? "",
       dia_entrega_preferido: c.dia_entrega_preferido ?? "",
     });
@@ -318,6 +370,8 @@ export default function ClientesB2BPage() {
           contacto: editForm.contacto || null,
           telefono: editForm.telefono || null,
           direccion: editForm.direccion || null,
+          cuit: editForm.cuit || null,
+          condicion_iva: editForm.condicion_iva || null,
           notas: editForm.notas || null,
           dia_entrega_preferido: editForm.dia_entrega_preferido || null,
         }),

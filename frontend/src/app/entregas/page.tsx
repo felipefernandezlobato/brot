@@ -5,6 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/Toast";
 import { PermissionGate } from "@/components/PermissionGate";
+import { useEsAdmin } from "@/lib/permissions";
 import { formatARS, formatDate, limpiarCantidad, parseCantidad } from "@/lib/format";
 
 interface ClienteB2B {
@@ -197,6 +198,7 @@ function PieEntrega({
   onDelete: (e: EntregaUnificada) => void;
 }) {
   const estados = e.tipo === "portal" ? ESTADOS_PEDIDO : ESTADOS_B2B;
+  const esAdmin = useEsAdmin();
   const [editandoFecha, setEditandoFecha] = useState(false);
   const [fechaDraft, setFechaDraft] = useState("");
   // Local, not the hook's shared `saving`: this one has to be per-card so one
@@ -306,7 +308,7 @@ function PieEntrega({
         )}
       </div>
       <div className="flex items-center gap-1">
-        {/* Pestana nueva y no navegacion: el remito se imprime y se vuelve a
+        {/* Pestana nueva y no navegacion: el papel se imprime y se vuelve a
             lo que estabas haciendo, sin perder la tarjeta abierta ni el dia
             seleccionado del calendario. */}
         <a
@@ -317,6 +319,19 @@ function PieEntrega({
         >
           Remito
         </a>
+        {/* Solo admin: la factura lleva importes y es lo que se le manda al
+            cliente. El backend va con `require_admin`, asi que esconderlo
+            aqui es cortesia -- evita ofrecer un boton que daria 403. */}
+        {esAdmin && (
+          <a
+            href={`/entregas/factura/${e.tipo}/${e.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 text-brot text-xs font-medium hover:bg-brot/10 rounded-lg transition-colors min-h-[36px] flex items-center"
+          >
+            Factura
+          </a>
+        )}
         <button
           onClick={() => onDelete(e)}
           disabled={saving}

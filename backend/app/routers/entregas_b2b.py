@@ -20,7 +20,13 @@ from app.models import (
     User,
 )
 from app.services.acceso_cliente import enviar_invitacion
+from app.services.comprobantes import (
+    cargar_registro,
+    numero_comprobante,
+    productos_de_lineas,
+)
 from app.services.cuenta_cliente import cuenta_de_cliente
+from app.services.factura import construir_factura
 from app.services.dias_entrega import describir, dias_de
 from app.services.importes import total_entrega
 from app.services.email import app_url, enviar_email
@@ -101,6 +107,8 @@ def _cliente_out(c: ClienteB2B) -> dict:
         "notas": c.notas,
         "dia_entrega_preferido": c.dia_entrega_preferido,
         "is_active": c.is_active,
+        "cuit": c.cuit,
+        "condicion_iva": c.condicion_iva,
     }
 
 
@@ -337,48 +345,27 @@ def get_remito(
 
     The number carries a channel prefix because `EntregaB2B` and
     `PedidoCliente` have separate id sequences that overlap: without it two
-    different signed papers could both be "Nº 0042".
+    different signed papers could both be "Nº 0042". It lives in
+    `services/comprobantes.py` because the factura must carry the SAME number
+    -- see that module's docstring.
     """
-    if tipo not in ("b2b", "portal"):
-        raise HTTPException(status_code=404, detail="Tipo de remito invalido")
-
-    if tipo == "b2b":
-        registro = (
-            db.query(EntregaB2B)
-            .options(joinedload(EntregaB2B.lineas))
-            .filter(EntregaB2B.id == registro_id)
-            .first()
-        )
-        if not registro:
-            raise HTTPException(status_code=404, detail="Entrega no encontrada")
-        cliente = db.get(ClienteB2B, registro.cliente_b2b_id)
-    else:
-        registro = (
-            db.query(PedidoCliente)
-            .options(joinedload(PedidoCliente.lineas), joinedload(PedidoCliente.cliente))
-            .filter(PedidoCliente.id == registro_id)
-            .first()
-        )
-        if not registro:
-            raise HTTPException(status_code=404, detail="Pedido no encontrado")
-        cliente = registro.cliente
-
-    ids = {l.producto_id for l in registro.lineas}
-    nombres = {
-        p.id: p.nombre
-        for p in db.query(ProductoCatalogo).filter(ProductoCatalogo.id.in_(ids)).all()
-    } if ids else {}
+    registro, cliente = cargar_registro(db, tipo, registro_id)
+    productos = productos_de_lineas(db, registro.lineas)
 
     lineas = [
         {
-            "producto_nombre": nombres.get(l.producto_id, f"#{l.producto_id}"),
+            "producto_nombre": (
+                productos[l.producto_id].nombre
+                if l.producto_id in productos
+                else f"#{l.producto_id}"
+            ),
             "cantidad": l.cantidad,
         }
         for l in registro.lineas
     ]
 
     return {
-        "numero": f"{'B' if tipo == 'b2b' else 'P'}-{registro_id:04d}",
+        "numero": numero_comprobante(tipo, registro_id),
         "tipo": tipo,
         "cliente_nombre": cliente.nombre if cliente else "",
         "fecha_entrega": str(registro.fecha_entrega),
@@ -387,6 +374,38 @@ def get_remito(
         "lineas": lineas,
         "total_unidades": sum(l["cantidad"] for l in lineas),
     }
+
+
+# NOTE: before /{entrega_id}, same route-order reason as /remito above.
+@router.get("/factura/{tipo}/{registro_id}")
+def get_factura(
+    tipo: str,
+    registro_id: int,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """The same commercial event as the remito, with the money on it.
+
+    Lives next to `get_remito` on purpose: both are papers for one event and
+    they share their number through `services/comprobantes.py`. The whole
+    computation is in `services/factura.py`; this is only the door.
+
+    **`require_admin`, not `require_permission`** -- it exposes a client's
+    billing, the same criterion as `GET /clientes-b2b/{id}/cuenta` and
+    `/dashboard/mensual`. A bare `require_admin` so it can't be switched on
+    by accident from the permissions screen.
+
+    Note the asymmetry with the remito right above, which is `get_current_user`
+    and carries no money at all: that is deliberate and there is a test
+    pinning it. Don't "uniform" the two.
+
+    **This is NOT a fiscal invoice.** No CAE from ARCA, no punto de venta, and
+    the number is the remito's rather than an AFIP sequence. The printed sheet
+    says so at the foot (Felipe, 2026-12-05). Making it fiscal means WSFEv1
+    and a comprobantes table; see `numero_comprobante`'s docstring for the
+    exit path.
+    """
+    return construir_factura(db, tipo, registro_id)
 
 
 def _ref_pedido_portal(db: Session, pedido: PedidoCliente) -> str:

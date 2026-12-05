@@ -502,6 +502,22 @@ class ProductoCatalogo(Base):
     receta_id: Mapped[Optional[int]] = mapped_column(ForeignKey("recetas.id"), nullable=True)
     disponible: Mapped[bool] = mapped_column(default=True, server_default=sa_text("true"))
     posicion: Mapped[int] = mapped_column(sa.Integer, default=0)
+    # Alicuota de IVA de ESTE producto, en por ciento. Solo la lee la factura
+    # (services/iva.py); `precio` es NETO y el IVA se suma encima.
+    #
+    # Nace en 21 para todos, que es la alicuota general. El 10,5 de la ley de
+    # IVA (art. 28 inc. g: pan, galletas, facturas de panaderia y/o pasteleria,
+    # galletitas y bizcochos elaborados EXCLUSIVAMENTE con harina de trigo y
+    # SIN ENVASAR previamente) es la excepcion que hay que afirmar producto a
+    # producto. Poner la excepcion por defecto es equivocarse del lado de
+    # cobrar IVA de menos, que es el lado caro.
+    #
+    # Es una COLUMNA y nunca una heuristica sobre el nombre: `"pan" in nombre`
+    # clasificaria "Pan de Chocolate" --bolleria al 21%-- como panificado. Es
+    # el mismo error que este repo ya documenta en `admite_consumo_declarado`.
+    iva_pct: Mapped[float] = mapped_column(
+        sa.Float, nullable=False, default=21.0, server_default="21"
+    )
 
     receta: Mapped[Optional["Receta"]] = relationship(foreign_keys=[receta_id])
 
@@ -597,6 +613,13 @@ class ClienteB2B(Base):
     contacto: Mapped[Optional[str]] = mapped_column(sa.String(200), nullable=True)
     notas: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
     dia_entrega_preferido: Mapped[Optional[str]] = mapped_column(sa.String(10), nullable=True)
+    # Datos fiscales del RECEPTOR, solo para la factura. Nullable los dos: la
+    # mayoria de las fichas vienen de antes y el obrador los va completando.
+    # Cuando faltan, la hoja lo dice en vez de imprimir un hueco mudo.
+    # `cuit` se guarda como texto y no como numero: lleva guiones y un cero a
+    # la izquierda no se puede perder.
+    cuit: Mapped[Optional[str]] = mapped_column(sa.String(20), nullable=True)
+    condicion_iva: Mapped[Optional[str]] = mapped_column(sa.String(50), nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True, server_default=sa_text("true"))
     created_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime, nullable=True)
 

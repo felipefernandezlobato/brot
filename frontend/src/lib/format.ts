@@ -6,6 +6,22 @@ export function formatARS(amount: number): string {
   }).format(amount);
 }
 
+/** "sabado 6 de diciembre de 2026".
+ *
+ *  Para los papeles imprimibles (remito, factura), que los lee una persona con
+ *  el pedido delante y no una tabla: la fecha larga no se puede confundir y
+ *  "06/12/26" si. En pantalla se sigue usando `formatDate`, que es compacta.
+ */
+export function fechaLarga(iso: string): string {
+  const d = new Date(iso + "T00:00:00");
+  return d.toLocaleDateString("es-AR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
 export function formatDate(dateStr: string): string {
   const d = new Date(dateStr + "T00:00:00");
   return d.toLocaleDateString("es-AR", {

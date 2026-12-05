@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Optional
 
-from pydantic import AliasChoices, BaseModel, EmailStr, Field
+from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator
 
 
 # --- Auth ---
@@ -818,6 +818,19 @@ class LecturaTemperaturaOut(BaseModel):
 # ============================================================
 
 
+# Las unicas alicuotas que la factura sabe imprimir. Validadas en la entrada y
+# no solo ofrecidas en un desplegable: un "105" que llegue por API es una
+# factura al 105%, y el papel se lo manda el obrador a un cliente.
+# La lista completa vive en services/iva.py; aqui se importa para no tener dos.
+def _validar_alicuota(v: float) -> float:
+    from app.services.iva import ALICUOTAS_VALIDAS
+
+    if v not in ALICUOTAS_VALIDAS:
+        validas = ", ".join(f"{a:g}%" for a in ALICUOTAS_VALIDAS)
+        raise ValueError(f"Alicuota de IVA invalida. Las validas son: {validas}")
+    return v
+
+
 class ProductoCatalogoCreate(BaseModel):
     nombre: str
     descripcion: Optional[str] = None
@@ -826,6 +839,11 @@ class ProductoCatalogoCreate(BaseModel):
     imagen_url: Optional[str] = None
     disponible: bool = True
     posicion: int = 0
+    # 21 por defecto: es la alicuota general, el 10,5 es la excepcion que hay
+    # que afirmar. Ver el comentario del modelo.
+    iva_pct: float = 21.0
+
+    _chk_iva = field_validator("iva_pct")(_validar_alicuota)
 
 
 class ProductoCatalogoUpdate(BaseModel):
@@ -836,6 +854,12 @@ class ProductoCatalogoUpdate(BaseModel):
     imagen_url: Optional[str] = None
     disponible: Optional[bool] = None
     posicion: Optional[int] = None
+    iva_pct: Optional[float] = None
+
+    @field_validator("iva_pct")
+    @classmethod
+    def _chk_iva(cls, v: Optional[float]) -> Optional[float]:
+        return v if v is None else _validar_alicuota(v)
 
 
 class ProductoCatalogoOut(BaseModel):
@@ -847,6 +871,7 @@ class ProductoCatalogoOut(BaseModel):
     imagen_url: Optional[str] = None
     disponible: bool
     posicion: int
+    iva_pct: float = 21.0
 
 
 class LineaPedidoRecurrenteIn(BaseModel):
@@ -963,6 +988,10 @@ class ClienteB2BCreate(BaseModel):
     notas: Optional[str] = None
     dia_entrega_preferido: Optional[str] = None
     is_active: bool = True
+    # Solo los lee la factura. Opcionales: una ficha sin ellos sigue sirviendo
+    # para repartir, que es para lo que se creo la mayoria.
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
 
 
 class ClienteB2BUpdate(BaseModel):
@@ -974,6 +1003,8 @@ class ClienteB2BUpdate(BaseModel):
     notas: Optional[str] = None
     dia_entrega_preferido: Optional[str] = None
     is_active: Optional[bool] = None
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
 
 
 class ClienteB2BOut(BaseModel):
@@ -994,6 +1025,8 @@ class ClienteB2BOut(BaseModel):
     notas: Optional[str] = None
     dia_entrega_preferido: Optional[str] = None
     is_active: bool
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
 
 
 class LineaEntregaB2BIn(BaseModel):

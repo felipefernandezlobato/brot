@@ -27,7 +27,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { BrotLogo } from "@/components/BrotLogo";
-import { formatCantidad } from "@/lib/format";
+import { fechaLarga, formatCantidad } from "@/lib/format";
 
 interface LineaRemito {
   producto_nombre: string;
@@ -43,19 +43,6 @@ interface Remito {
   notas: string | null;
   lineas: LineaRemito[];
   total_unidades: number;
-}
-
-// Fecha larga y en castellano: el remito lo lee una persona con el pedido
-// delante, no una tabla. "sabado 6 de diciembre de 2026" no se puede
-// confundir, "06/12/26" sí.
-function fechaLarga(iso: string): string {
-  const d = new Date(iso + "T00:00:00");
-  return d.toLocaleDateString("es-AR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
 }
 
 function Hoja({ remito, copia }: { remito: Remito; copia: "ORIGINAL" | "DUPLICADO" }) {
@@ -191,7 +178,7 @@ export default function RemitoPage() {
   }
 
   return (
-    <div className="remito-root">
+    <div className="hoja-root">
       {/* Barra de pantalla. `no-print` la quita del papel. */}
       <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-cream-dark bg-card px-4 py-3">
         <button

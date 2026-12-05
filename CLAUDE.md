@@ -1203,6 +1203,109 @@ Comprobado generando el PDF: 2 páginas exactas y las tipografías de marca
 dentro. Si alguien retoma la idea del PDF de servidor, el problema a resolver
 es ese, no la librería.
 
+### La factura: mismo hecho que el remito, con el IVA encima (2026-12-05)
+
+Botón **Factura** en la barra de cada pedido de `/entregas`, al lado de Remito,
+**solo visible para admin**. Misma hoja imprimible y mismo flujo (abre
+`window.print()`, de ahí sale impresora o PDF), pero con importes, para
+mandársela al cliente.
+
+**El número es LITERALMENTE el del remito** (`B-0042` / `P-0042`), que es lo que
+pidió Felipe. Estaba escrito inline dentro de `get_remito`; ahora
+`services/comprobantes.py::numero_comprobante()` es la única definición y la
+importan los dos. Ese módulo recoge además `cargar_registro()` y
+`productos_de_lineas()`, que los dos papeles necesitan igual. **No conoce
+precios y no debe conocerlos**: lo importa el remito, y
+`test_remito_no_expone_ningun_importe` solo vale mientras el remito no tenga
+ningún camino de código que sepa de dinero. La extracción se hizo primero, con
+el payload del remito idéntico y sus 9 tests verdes sin tocarlos.
+
+**Los precios del catálogo son NETOS** (Felipe, 2026-12-05), así que el total de
+la factura es MÁS ALTO que el que muestra el resto de la app para el mismo
+pedido. No es un descuadre. **El portal le sigue mostrando al cliente precios
+sin IVA sin decirlo en ningún lado**; está señalado y nadie pidió cambiarlo.
+
+**La alícuota es por producto, en una COLUMNA**: `ProductoCatalogo.iva_pct`,
+NOT NULL con `server_default="21"` (migración `d8f3a61c04b7`). El 21% es la
+general; el 10,5% de la ley de IVA (art. 28 inc. g — pan, galletas, facturas de
+panadería y/o pastelería, galletitas y bizcochos elaborados **exclusivamente con
+harina de trigo** y **sin envasar previamente**) es la excepción que hay que
+afirmar producto a producto, desde el selector de `/admin/catalogo`. Nace en 21
+a propósito: equivocarse hacia la general es el lado barato.
+- **Nunca una heurística sobre el nombre.** `"pan" in nombre` clasificaría "Pan
+  de Chocolate" —bollería al 21%— como panificado. Es el mismo error que este
+  archivo ya documenta en `admite_consumo_declarado`.
+- **Al desplegar, los 29 productos quedan al 21% y la mayoría son pan.** Hay que
+  repasarlos antes de mandarle una factura a nadie.
+- Es un desplegable y no un campo numérico: un "105" tipeado sería una factura
+  al 105%. El backend valida aparte contra `iva.ALICUOTAS_VALIDAS`, porque
+  esconder una opción en la pantalla no impide mandarla por la API.
+
+**`services/iva.py` es toda la aritmética, pura y sin ORM** (`tests/test_iva.py`,
+13 tests sin base de datos). Tres cosas que no son de estilo:
+1. **El IVA se calcula por BUCKET de alícuota, nunca por línea**, y por eso
+   `LineaGravada` no tiene campo `iva`. Lo primero que hace un contador con una
+   factura es dividir el IVA por el neto; por bucket da exacto siempre, por
+   línea deriva varios centavos en un pedido largo. Tener las dos sumas crearía
+   dos verdades que difieren, y alguien sumaría la equivocada.
+2. **`ROUND_HALF_UP` con `Decimal`, no `round()`**, que es bancario:
+   `round(0.125, 2)` da 0,12. Contenido a ese módulo; pasar todo el sistema de
+   `sa.Float` a `Numeric` es mucho más trabajo que esta feature.
+3. **El recargo express se prorratea por resto mayor** y cada parte entra en el
+   bucket de SU línea — art. 10 de la ley de IVA: lo cobrado por financiación
+   integra el precio neto gravado. `sum(prorratear(...))` da el recargo exacto,
+   con test.
+
+**El ancla, con test propio:** `totales.neto_gravado` da EXACTAMENTE
+`PedidoCliente.total` (que ya incluye el recargo) o `total_entrega(entrega)`. La
+factura suma IVA encima, no reprecia nada. Por eso el portal usa su `subtotal`
+guardado en vez de recalcularlo.
+
+**`fecha_emision` es la fecha de ENTREGA, nunca `date.today()`.** Con "hoy",
+reimprimir la misma factura otro día daría un documento distinto con el mismo
+número, y es un papel que el cliente ya tiene. Si hiciera falta una fecha de
+emisión propia, tiene que ser una columna guardada. No lo "arregles" a `today()`.
+
+**Emisor por variables de entorno**, patrón `EMAIL_PANADERO` (repo público):
+`EMISOR_RAZON_SOCIAL`, `EMISOR_CUIT`, `EMISOR_DOMICILIO`, `EMISOR_TELEFONO`,
+`EMISOR_CONDICION_IVA`, `EMISOR_INGRESOS_BRUTOS`, `EMISOR_INICIO_ACTIVIDADES`.
+**Ningún campo tiene valor por defecto, ni la razón social**: en una factura es
+la razón social LEGAL, que puede no ser el nombre comercial, y bajo un logo que
+ya dice BROT PANADERÍA un respaldo imprime un dato plausible y probablemente
+equivocado — el que nadie revisa. Si faltan las obligatorias, la hoja lo grita
+en una banda roja con el nombre de cada variable (no lleva `.no-print`: se
+imprime, porque una factura que parece completa sin serlo es peor que una que
+avisa). `EMISOR_CONDICION_IVA` está entre las obligatorias por motivo legal:
+**solo un Responsable Inscripto discrimina IVA**; si BROT estuviera en
+Monotributo, esta factura no correspondería tal como está hecha.
+
+**`ClienteB2B.cuit` y `.condicion_iva`** (nullable, misma migración) son los
+datos fiscales del receptor, editables en `/entregas/clientes`. La condición es
+un desplegable para que "RI" / "resp. inscripto" / "Responsable Inscripto" no
+acaben siendo el mismo estado con tres caras.
+
+**Un pedido sin entregar se emite igual, rotulado PROFORMA** (Felipe): a veces
+la factura viaja con la mercadería. **Y NO ES UNA FACTURA FISCAL** — sin CAE de
+ARCA, sin punto de venta, y con la numeración del remito, que es justo lo
+contrario de lo que exige AFIP. La hoja lo dice al pie en letra chica. La salida
+hacia una factura de verdad es WSFEv1 + tabla de comprobantes; entonces
+`numero_comprobante()` leería de esa tabla y nada más debería moverse.
+
+**La hoja usa el logo SECUNDARIO (sin el pan) y el remito el principal.** No es
+inconsistencia: el manual lo autoriza justo para esto (§3.1, "cuando el espacio
+de aplicación no se adapte al del logo principal"). Con el principal el
+contenido medía 308,88 mm y se iba 12 mm de la página; con el secundario entra
+en 297 clavados. Los 50 mm siguen por encima del mínimo de 150 px (§3.4).
+Verificado generando el PDF: 1 página y las tipografías de marca incrustadas.
+`.remito-root` pasó a llamarse `.hoja-root`, que es lo que es.
+
+**`alicuota_de_linea()` (`services/factura.py`) devuelve hoy `producto.iva_pct`
+a secas, y existe igual**: es el único punto a tocar el día que la alícuota se
+congele en la línea, como ya se congelan el precio, el costo y el recargo. Hace
+falta el día que ARCA mueva una tasa o que se reclasifique un producto — sin
+snapshot, reimprimir una factura vieja da un documento distinto del que el
+cliente tiene en la mano.
+
 ### Editar las líneas de un pedido del portal ya entregado (2026-12-01)
 
 **No hay endpoint para esto.** Un `PedidoCliente` solo admite cambiar estado y

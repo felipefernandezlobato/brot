@@ -15,17 +15,20 @@ export function AppShell({
   const pathname = usePathname();
   const isLogin = pathname === "/login";
   const isCliente = pathname.startsWith("/cliente");
-  // El remito es una hoja A4 para imprimir, no una pantalla de la app: va sin
-  // barra lateral, sin nav inferior y sin el ancho maximo del contenido, para
-  // que lo que se ve sea exactamente lo que sale por la impresora. Pero SI
-  // pasa por AuthGuard -- pide datos de una entrega a un endpoint autenticado.
-  const isRemito = pathname.startsWith("/entregas/remito");
+  // El remito y la factura son hojas A4 para imprimir, no pantallas de la
+  // app: van sin barra lateral, sin nav inferior y sin el ancho maximo del
+  // contenido, para que lo que se ve sea exactamente lo que sale por la
+  // impresora. Pero SI pasan por AuthGuard -- piden los datos del pedido a un
+  // endpoint autenticado (y el de la factura ademas exige rol admin).
+  const esHojaImpresa =
+    pathname.startsWith("/entregas/remito") ||
+    pathname.startsWith("/entregas/factura");
 
   if (isLogin || isCliente) {
     return <ToastProvider>{children as React.ReactNode}</ToastProvider>;
   }
 
-  if (isRemito) {
+  if (esHojaImpresa) {
     return (
       <ToastProvider>
         <AuthGuard>{() => <>{children as React.ReactNode}</>}</AuthGuard>

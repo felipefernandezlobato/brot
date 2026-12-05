@@ -15,9 +15,29 @@ interface Producto {
   imagen_url: string | null;
   disponible: boolean;
   posicion: number;
+  /** Alicuota de IVA en por ciento. Solo la usa la factura imprimible. */
+  iva_pct: number;
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/* Un desplegable y no un campo numerico: un "105" tipeado seria una factura
+   al 105%, y el papel se lo manda el obrador a un cliente. El backend valida
+   lo mismo aparte (`services/iva.py::ALICUOTAS_VALIDAS`), porque esconder una
+   opcion en la pantalla no impide mandarla por la API. */
+const ALICUOTAS = [
+  {
+    valor: "21",
+    etiqueta: "21% — general",
+    ayuda: "Bollería, y todo lo que no sea pan de harina de trigo sin envasar.",
+  },
+  {
+    valor: "10.5",
+    etiqueta: "10,5% — panificados",
+    ayuda:
+      "Pan, galletas, facturas de panadería y bizcochos elaborados exclusivamente con harina de trigo y sin envasar previamente (ley de IVA, art. 28 inc. g).",
+  },
+];
 
 function formatPrice(n: number): string {
   return new Intl.NumberFormat("es-AR", {
@@ -32,7 +52,7 @@ function formatPrice(n: number): string {
 interface ProductoRowProps {
   producto: Producto;
   editId: number | null;
-  editForm: { nombre: string; descripcion: string; precio: string; categoria: string; imagen_url: string; disponible: boolean; posicion: string };
+  editForm: { nombre: string; descripcion: string; precio: string; categoria: string; imagen_url: string; disponible: boolean; posicion: string; iva_pct: string };
   deleteConfirm: number | null;
   saving: boolean;
   onStartEdit: (p: Producto) => void;
@@ -115,7 +135,22 @@ function ProductoRow({
               className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-card text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
             />
           </div>
+          <div className="w-52">
+            <label className="block text-xs text-warm-gray mb-1">IVA</label>
+            <select
+              value={editForm.iva_pct}
+              onChange={(e) => onEditChange("iva_pct", e.target.value)}
+              className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-card text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
+            >
+              {ALICUOTAS.map((a) => (
+                <option key={a.valor} value={a.valor}>{a.etiqueta}</option>
+              ))}
+            </select>
+          </div>
         </div>
+        <p className="text-xs text-warm-gray -mt-1">
+          {ALICUOTAS.find((a) => a.valor === editForm.iva_pct)?.ayuda}
+        </p>
         <div>
           <label className="block text-xs text-warm-gray mb-1">URL de imagen</label>
           <input
@@ -200,6 +235,12 @@ function ProductoRow({
           </p>
         )}
       </div>
+      {/* La alicuota se muestra SIEMPRE, tambien la general. El dia que esto
+          se desplego los 29 productos quedaron al 21% y la mayoria son pan:
+          poder repasar la columna de un vistazo es justo para lo que sirve. */}
+      <span className="text-xs text-warm-gray tabular-nums shrink-0">
+        IVA {(producto.iva_pct ?? 21).toLocaleString("es-AR", { maximumFractionDigits: 1 })}%
+      </span>
       <span className="text-sm font-semibold text-brot shrink-0">
         {formatPrice(producto.precio)}
       </span>
@@ -229,6 +270,9 @@ const emptyEditForm = {
   imagen_url: "",
   disponible: true,
   posicion: "0",
+  // 21 es la alicuota general; el 10,5 de panificados es la excepcion que hay
+  // que afirmar. Un producto nuevo nace en la general, igual que en la base.
+  iva_pct: "21",
 };
 
 export default function AdminCatalogoPage() {
@@ -269,6 +313,7 @@ export default function AdminCatalogoPage() {
       imagen_url: p.imagen_url ?? "",
       disponible: p.disponible,
       posicion: String(p.posicion ?? 0),
+      iva_pct: String(p.iva_pct ?? 21),
     });
     setDeleteConfirm(null);
     setShowCreate(false);
@@ -292,6 +337,7 @@ export default function AdminCatalogoPage() {
           imagen_url: editForm.imagen_url.trim() || null,
           disponible: editForm.disponible,
           posicion: parseInt(editForm.posicion) || 0,
+          iva_pct: parseFloat(editForm.iva_pct),
         }),
       });
       toast("Producto actualizado");
@@ -342,6 +388,7 @@ export default function AdminCatalogoPage() {
           imagen_url: createForm.imagen_url.trim() || null,
           disponible: createForm.disponible,
           posicion: parseInt(createForm.posicion) || 0,
+          iva_pct: parseFloat(createForm.iva_pct),
         }),
       });
       toast("Producto creado");
@@ -492,7 +539,24 @@ export default function AdminCatalogoPage() {
                   className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
                 />
               </div>
+              <div className="w-52">
+                <label className="block text-xs font-medium text-warm-gray mb-1">
+                  IVA
+                </label>
+                <select
+                  value={createForm.iva_pct}
+                  onChange={(e) => handleCreateChange("iva_pct", e.target.value)}
+                  className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
+                >
+                  {ALICUOTAS.map((a) => (
+                    <option key={a.valor} value={a.valor}>{a.etiqueta}</option>
+                  ))}
+                </select>
+              </div>
             </div>
+            <p className="text-xs text-warm-gray -mt-2">
+              {ALICUOTAS.find((a) => a.valor === createForm.iva_pct)?.ayuda}
+            </p>
             <div>
               <label className="block text-xs font-medium text-warm-gray mb-1">
                 URL de imagen
