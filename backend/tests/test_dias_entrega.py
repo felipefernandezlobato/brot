@@ -204,6 +204,71 @@ def test_config_le_dice_al_portal_los_dias_de_ese_cliente(
     assert res.json()["dias_entrega_texto"] == "de lunes a sábado"
 
 
+def test_la_prueba_temporal_no_se_quedo_para_siempre():
+    """TEMPORAL-OLULA-WEST: se pone en rojo pasada `FIN_PRUEBA`.
+
+    No prueba nada del negocio. Es un recordatorio puesto donde no se puede
+    ignorar: un comentario en el codigo solo recuerda algo a quien abre ese
+    archivo, y nadie abre `services/dias_entrega.py` en febrero porque si.
+
+    Se apaga solo en cuanto alguien vacia `CLIENTES_ENTREGA_DIARIA`, asi que
+    terminar la prueba no deja un test roto detras.
+    """
+    _comprobar_vigencia(mod.CLIENTES_ENTREGA_DIARIA, mod.FIN_PRUEBA, date.today())
+
+
+def _comprobar_vigencia(clientes, fin, hoy):
+    """El cuerpo del recordatorio, aparte para poder comprobar que suena.
+
+    Un recordatorio que nadie verifica es un comentario con mas pasos: si la
+    condicion estuviera al reves, el dia que venza no pasaria nada y nos
+    enterariamos en 2028.
+    """
+    if not clientes:
+        pytest.skip("La prueba de reparto diario ya se termino. Este test se puede borrar.")
+
+    assert hoy <= fin, (
+        "\n"
+        "══════════════════════════════════════════════════════════════════\n"
+        "  Se acabo la prueba de reparto diario de Olula West.\n"
+        "══════════════════════════════════════════════════════════════════\n"
+        f"  Empezo el 2026-12-05 y vencio el {fin}.\n"
+        f"  Clientes todavia con reparto diario: {sorted(clientes)}\n"
+        "\n"
+        "  PREGUNTALE A FELIPE cual de las tres:\n"
+        "\n"
+        "  a) Se termina -> en app/services/dias_entrega.py:\n"
+        "         CLIENTES_ENTREGA_DIARIA = frozenset()\n"
+        "     Olula West vuelve sola a miercoles y sabado. Despues\n"
+        "     `grep -rn TEMPORAL-OLULA-WEST .` y borra lo que marque,\n"
+        "     este test incluido. No hay migracion que revertir.\n"
+        "\n"
+        "  b) Se queda -> no agregues mas ids a la constante. Toca cambiarla\n"
+        "     por una columna `dias_entrega` en `clientes_b2b`\n"
+        "     (NULL = DIAS_POR_DEFECTO) y un control en el panel de admin.\n"
+        "\n"
+        "  c) Sigue en el aire -> move FIN_PRUEBA y volve a preguntar.\n"
+        "══════════════════════════════════════════════════════════════════\n"
+    )
+
+
+def test_el_recordatorio_de_caducidad_suena_de_verdad():
+    """Que el aviso de arriba salte el dia que tenga que saltar, y no antes."""
+    # Vencido y con la prueba viva: tiene que fallar, y el mensaje tiene que
+    # servirle a quien se lo encuentre.
+    with pytest.raises(AssertionError) as e:
+        _comprobar_vigencia(frozenset({27}), date(2027, 2, 28), date(2027, 3, 1))
+    assert "CLIENTES_ENTREGA_DIARIA = frozenset()" in str(e.value)
+    assert "TEMPORAL-OLULA-WEST" in str(e.value)
+
+    # El ultimo dia todavia no vence.
+    _comprobar_vigencia(frozenset({27}), date(2027, 2, 28), date(2027, 2, 28))
+
+    # Y una vez terminada la prueba no molesta aunque la fecha quede vieja.
+    with pytest.raises(pytest.skip.Exception):
+        _comprobar_vigencia(frozenset(), date(2027, 2, 28), date(2030, 1, 1))
+
+
 def test_la_excepcion_va_por_id_y_no_alcanza_a_los_demas(db, monkeypatch):
     otro = _cliente(db, email="otro@test.com", nombre="Otro")
     _hacer_diario(monkeypatch, 99999)

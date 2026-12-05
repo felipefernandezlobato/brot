@@ -797,17 +797,36 @@ elegir una sola o el cliente recibe los jueves. Se eligió ISO porque es la que
 **solo difiere en el domingo** (0 contra 7), de ahí el `|| 7` de `isoDow()`.
 `test_los_dias_son_iso_y_no_el_weekday_de_python` lo pinea.
 
-**TEMPORAL: `CLIENTES_ENTREGA_DIARIA = {27}` (Olula West) — quitar hacia
-febrero de 2027.** Olula West abre con reparto diario y pide de lunes a sábado;
-los otros tres clientes del portal siguen con miércoles y sábado. Va como
-constante y no como columna en `clientes_b2b` porque Felipe lo acotó a dos
-meses (2026-12-05): una migración deja residuo que hay que acordarse de
-limpiar, y aquí el final del experimento es una línea borrada. **El id está
-escrito a mano a propósito** — buscar por nombre haría que renombrar el cliente
-le apagara el reparto diario sin que nadie relacione las dos cosas. Si deja de
-ser temporal, o si un segundo cliente necesita otra combinación, el reemplazo
-es una columna `dias_entrega` (NULL = `DIAS_POR_DEFECTO`, así no hay que migrar
-los datos de nadie); el resto del módulo sirve igual.
+#### TEMPORAL-OLULA-WEST — reparto diario, vence el 2027-02-28
+
+Olula West (id 27) abre con reparto diario y pide de lunes a sábado; los otros
+tres clientes del portal siguen con miércoles y sábado. **Para terminarlo hay
+un solo cambio funcional:**
+
+```
+CLIENTES_ENTREGA_DIARIA = frozenset()      # en services/dias_entrega.py
+grep -rn TEMPORAL-OLULA-WEST .             # y borrá lo que marque
+```
+
+No hay migración que revertir ni datos que tocar: la excepción nunca estuvo en
+la base, y ése es justamente el motivo de haberla hecho así. Felipe la acotó a
+dos meses (2026-12-05: *"es una cosa que vamos a hacer solo 2 meses hasta que
+arreglemos el resto"*), y una columna habría dejado residuo que alguien tiene
+que acordarse de limpiar.
+
+**No hace falta acordarse:** pasada `FIN_PRUEBA`,
+`test_la_prueba_temporal_no_se_quedo_para_siempre` se pone en rojo y el mensaje
+del fallo trae las tres salidas (terminarla / convertirla en columna / mover la
+fecha). Se apaga solo al vaciar la constante, así que cerrar la prueba no deja
+un test roto detrás, y `test_el_recordatorio_de_caducidad_suena_de_verdad`
+comprueba que la alarma dispara — un recordatorio que nadie verifica es un
+comentario con más pasos.
+
+**El id va escrito a mano a propósito**: buscar por nombre haría que renombrar
+el cliente le apagara el reparto sin que nadie relacione las dos cosas. **Si se
+queda, no agregues un segundo id** — ahí toca la columna `dias_entrega` en
+`clientes_b2b` (NULL = `DIAS_POR_DEFECTO`, sin migrar datos de nadie) más un
+control en el panel; el resto del módulo vale sin cambios.
 
 **La antelación no se tocó y es independiente.** Poder pedir cualquier día no
 es poder pedir para mañana: siguen siendo 2 días sin recargo, 1 día con el 5%

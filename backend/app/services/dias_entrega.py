@@ -32,23 +32,52 @@ DIAS_POR_DEFECTO: frozenset[int] = frozenset({3, 6})  # miercoles y sabado
 # Toda la semana menos el domingo.
 DIAS_SIN_DOMINGO: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6})
 
-# ---------------------------------------------------------------------------
-# TEMPORAL -- quitar cuando termine la prueba de Olula West (~febrero 2027).
+# ═══════════════════════════════════════════════════════════════════════════
+# TEMPORAL-OLULA-WEST  ·  prueba de reparto diario  ·  desde 2026-12-05
+# ═══════════════════════════════════════════════════════════════════════════
 #
-# Olula West (id 27) abre con reparto diario y pide de lunes a sabado; el
-# resto de los clientes sigue con miercoles y sabado. Es una excepcion de dos
-# meses, asi que va como constante y no como columna en `clientes_b2b`: una
-# migracion deja residuo que luego hay que acordarse de limpiar, y aqui el
-# final del experimento es una linea borrada. El id esta escrito a mano a
-# proposito -- buscar por nombre haria que renombrar el cliente apagara su
-# reparto diario sin que nadie relacione las dos cosas.
+# PARA TERMINARLA, UN SOLO CAMBIO FUNCIONAL:
 #
-# Si esto deja de ser temporal, o si un segundo cliente necesita otra
-# combinacion distinta de estas dos, el reemplazo correcto es una columna
-# `dias_entrega` en `clientes_b2b` (NULL = DIAS_POR_DEFECTO, asi no hay que
-# migrar los datos de nadie). Todo lo demas de este modulo sirve igual.
+#     CLIENTES_ENTREGA_DIARIA = frozenset()
+#
+# Con eso Olula West vuelve sola a miercoles y sabado y todo lo demas de este
+# modulo sigue sirviendo igual. Despues, para dejarlo limpio:
+#
+#     grep -rn TEMPORAL-OLULA-WEST .
+#
+# borra lo que marque (este bloque, el test de caducidad y la seccion de
+# CLAUDE.md) y avisale a Olula West, que es lo unico que no esta en el repo.
+# NO hay migracion que revertir ni datos que tocar: la excepcion nunca estuvo
+# en la base. Eso es justamente por que se hizo asi.
+#
 # ---------------------------------------------------------------------------
-CLIENTES_ENTREGA_DIARIA: frozenset[int] = frozenset({27})
+# El contexto, por si hay que decidir en vez de borrar:
+#
+# Olula West (id 27) abrio con reparto diario y pide de lunes a sabado; el
+# resto de los clientes sigue con miercoles y sabado. Felipe lo acoto a unos
+# dos meses (2026-12-05: "es una cosa que vamos a hacer solo 2 meses hasta que
+# arreglemos el resto"), y por eso va como constante y no como columna en
+# `clientes_b2b`: una migracion deja residuo que hay que acordarse de limpiar,
+# y aqui el final del experimento es una linea.
+#
+# El id va escrito a mano a proposito. Buscar por nombre haria que renombrar
+# el cliente le apagara el reparto diario sin que nadie relacione las dos
+# cosas.
+#
+# SI RESULTA QUE SE QUEDA, o si un segundo cliente necesita una combinacion
+# distinta de estas dos, no agregues otro id aqui: el reemplazo correcto es
+# una columna `dias_entrega` en `clientes_b2b` (NULL = DIAS_POR_DEFECTO, asi
+# no hay que migrar los datos de nadie) y un control en el panel de admin.
+# Todo el resto de este modulo vale sin cambios.
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Pasada esta fecha, `test_la_prueba_temporal_no_se_quedo_para_siempre` se
+# pone en rojo y explica que hacer. No es un test del negocio: es este
+# comentario puesto donde no se puede pasar por alto, porque un comentario que
+# solo se lee si abris el archivo no recuerda nada.
+FIN_PRUEBA = date(2027, 2, 28)
+
+CLIENTES_ENTREGA_DIARIA: frozenset[int] = frozenset({27})  # 27 = Olula West
 
 NOMBRES: dict[int, str] = {
     1: "lunes",
