@@ -70,6 +70,71 @@ def lunes_de(f: date) -> date:
     return f - timedelta(days=f.weekday())
 
 
+def escenario_diario(dias, prods, semanas, por_semana_prod, por_prod,
+                     semanas_con_prod, nombres, n) -> None:
+    """Reparto diario con los SKUs partidos en dos grupos que se alternan.
+
+    Cada grupo sale la mitad de los dias, asi que lo que va en cada entrega es
+    el consumo semanal dividido por `dias / 2`, no por `dias`: si un producto
+    llega 3 veces por semana, cada entrega tiene que cubrir ~2,3 dias de venta.
+
+    Los dos grupos se arman balanceando UNIDADES, no contando SKUs a ojo
+    (algoritmo LPT: de mayor a menor, cada producto al grupo que va mas flojo).
+    Medialunas y croissant son el 50% del volumen de Olula, asi que una
+    particion que los deje juntos hace un dia el doble que el otro.
+    """
+    import statistics
+
+    por_grupo = dias / 2
+
+    # Mediana para lo que se vende todas las semanas; para lo esporadico la
+    # mediana es 0 y no sirve de nada, asi que va aparte como "a pedido".
+    plan: dict[int, float] = {}
+    esporadicos: list[tuple[int, float, int]] = []
+    for p in prods:
+        serie = [por_semana_prod[s].get(p, 0.0) for s in semanas]
+        med = statistics.median(serie)
+        if med > 0:
+            plan[p] = med
+        else:
+            esporadicos.append((p, por_prod[p] / n, len(semanas_con_prod[p])))
+
+    grupos: dict[str, list[int]] = {"A": [], "B": []}
+    carga = {"A": 0.0, "B": 0.0}
+    for p in sorted(plan, key=lambda x: -plan[x]):
+        g = "A" if carga["A"] <= carga["B"] else "B"
+        grupos[g].append(p)
+        carga[g] += plan[p]
+
+    print(f"\n\n=== REPARTO DIARIO: {dias} dias/semana, SKUs alternados ===")
+    print(f"Cada grupo sale {por_grupo:g} dias por semana, asi que cada entrega "
+          f"lleva el consumo semanal / {por_grupo:g}.\n")
+
+    for g, etiqueta in (("A", "GRUPO A  (dias impares)"), ("B", "GRUPO B  (dias pares)")):
+        print(f"--- {etiqueta} — {len(grupos[g])} SKUs ---")
+        print(f"{'Producto':<34}{'u/semana':>10}{'por entrega':>13}")
+        for p in sorted(grupos[g], key=lambda x: -plan[x]):
+            print(f"{nombres.get(p, f'#{p}')[:33]:<34}{plan[p]:>10.0f}"
+                  f"{plan[p] / por_grupo:>13.0f}")
+        print(f"{'TOTAL':<34}{carga[g]:>10.0f}{carga[g] / por_grupo:>13.0f}")
+        print()
+
+    desvio = abs(carga["A"] - carga["B"]) / ((carga["A"] + carga["B"]) / 2) * 100
+    print(f"Balance entre grupos: {carga['A']:.0f} vs {carga['B']:.0f} u/semana "
+          f"({desvio:.1f}% de diferencia)")
+    print(f"Volumen por entrega: ~{carga['A'] / por_grupo:.0f} u (impares), "
+          f"~{carga['B'] / por_grupo:.0f} u (pares)")
+    print(f"Contra el esquema actual Mi+Sa: ~{sum(plan.values()) / 2:.0f} u por entrega")
+
+    if esporadicos:
+        print(f"\n--- A PEDIDO ({len(esporadicos)} SKUs, fuera del plan fijo) ---")
+        print("Mediana semanal 0: no se piden todas las semanas, no hay cantidad fija.")
+        print(f"{'Producto':<34}{'media u/sem':>13}{'semanas con pedido':>21}")
+        for p, media, activas in esporadicos:
+            print(f"{nombres.get(p, f'#{p}')[:33]:<34}{media:>13.1f}"
+                  f"{f'{activas} de {len(semanas)}':>21}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cliente", default="olula", help="subcadena del nombre")
@@ -77,6 +142,9 @@ def main() -> int:
                     help="solo las ultimas N semanas (0 = todas)")
     ap.add_argument("--incluir-primera", action="store_true",
                     help="no descartar la primera semana aunque sea parcial")
+    ap.add_argument("--dias", type=int, default=0,
+                    help="escenario de reparto diario: N dias/semana con los "
+                         "SKUs partidos en dos grupos alternos")
     args = ap.parse_args()
 
     db = SessionLocal()
@@ -229,6 +297,10 @@ def main() -> int:
         fin = sum(totales[mitad:]) / (n - mitad)
         print("-" * 64)
         print(f"{'TOTAL':<34}{ini:>11.1f}{fin:>11.1f}{100 * (fin - ini) / ini:>7.0f}%")
+
+        if args.dias:
+            escenario_diario(args.dias, prods, semanas, por_semana_prod, por_prod,
+                             semanas_con_prod, nombres, n)
         return 0
     finally:
         db.close()
