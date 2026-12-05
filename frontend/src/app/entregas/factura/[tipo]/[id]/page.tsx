@@ -21,10 +21,9 @@
  * razonados en la cabecera de la pagina del remito; esta hoja los hereda.
  */
 
-import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { apiFetch } from "@/lib/api";
 import { BrotLogo } from "@/components/BrotLogo";
+import HojaImprimible from "@/components/HojaImprimible";
 import { fechaLarga, formatARS, formatCantidad } from "@/lib/format";
 
 interface LineaFactura {
@@ -331,59 +330,17 @@ function Hoja({ f }: { f: Factura }) {
 
 export default function FacturaPage() {
   const params = useParams<{ tipo: string; id: string }>();
-  const [factura, setFactura] = useState<Factura | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    apiFetch<Factura>(`/api/entregas-b2b/factura/${params.tipo}/${params.id}`)
-      .then(setFactura)
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "No se pudo cargar la factura"),
-      );
-  }, [params.tipo, params.id]);
-
-  // Mismo criterio que el remito: se abre el dialogo de impresion solo, y de
-  // ahi sale impresora o "Guardar como PDF". Dos `requestAnimationFrame`
-  // porque el primero corre antes de que el navegador pinte y el preview
-  // saldria vacio.
-  useEffect(() => {
-    if (!factura) return;
-    const id = requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
-    return () => cancelAnimationFrame(id);
-  }, [factura]);
-
-  if (error) {
-    return <div className="p-8 text-center text-red-600">{error}</div>;
-  }
-
-  if (!factura) {
-    return <div className="p-8 text-center text-warm-gray">Cargando...</div>;
-  }
 
   return (
-    <div className="hoja-root">
-      <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-cream-dark bg-card px-4 py-3">
-        <button
-          type="button"
-          onClick={() => window.close()}
-          className="text-sm text-warm-gray transition-colors hover:text-text"
-        >
-          ← Cerrar
-        </button>
-        <p className="text-sm text-warm-gray">
-          {factura.comprobante.etiqueta} {factura.comprobante.numero} ·{" "}
-          {factura.receptor.nombre}
-        </p>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="min-h-[44px] rounded-xl bg-brot px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brot-dark"
-        >
-          Imprimir o guardar PDF
-        </button>
-      </div>
-
-      <Hoja f={factura} />
-    </div>
+    <HojaImprimible<Factura>
+      url={`/api/entregas-b2b/factura/${params.tipo}/${params.id}`}
+      mensajeError="No se pudo cargar la factura"
+      // "Factura" o "Proforma": lo decide el backend segun si ya se entrego.
+      titulo={(f) =>
+        `${f.comprobante.etiqueta} ${f.comprobante.numero} · ${f.receptor.nombre}`
+      }
+    >
+      {(factura) => <Hoja f={factura} />}
+    </HojaImprimible>
   );
 }

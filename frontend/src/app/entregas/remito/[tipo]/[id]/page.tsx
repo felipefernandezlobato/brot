@@ -23,10 +23,9 @@
  * deformar (seccion 3.5).
  */
 
-import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { apiFetch } from "@/lib/api";
 import { BrotLogo } from "@/components/BrotLogo";
+import HojaImprimible from "@/components/HojaImprimible";
 import { fechaLarga, formatCantidad } from "@/lib/format";
 
 interface LineaRemito {
@@ -144,64 +143,20 @@ function Hoja({ remito, copia }: { remito: Remito; copia: "ORIGINAL" | "DUPLICAD
 
 export default function RemitoPage() {
   const params = useParams<{ tipo: string; id: string }>();
-  const [remito, setRemito] = useState<Remito | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    apiFetch<Remito>(`/api/entregas-b2b/remito/${params.tipo}/${params.id}`)
-      .then(setRemito)
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "No se pudo cargar el remito"),
-      );
-  }, [params.tipo, params.id]);
-
-  // Abre el dialogo de impresion solo, en cuanto la hoja esta dibujada: desde
-  // ahi se elige impresora o "Guardar como PDF", que son las dos salidas que
-  // hacen falta. Dos `requestAnimationFrame` porque el primero se dispara
-  // antes de que el navegador haya pintado, y entonces el preview sale vacio.
-  useEffect(() => {
-    if (!remito) return;
-    const id = requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
-    return () => cancelAnimationFrame(id);
-  }, [remito]);
-
-  if (error) {
-    return (
-      <div className="p-8 text-center text-red-600">
-        {error}
-      </div>
-    );
-  }
-
-  if (!remito) {
-    return <div className="p-8 text-center text-warm-gray">Cargando...</div>;
-  }
 
   return (
-    <div className="hoja-root">
-      {/* Barra de pantalla. `no-print` la quita del papel. */}
-      <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-cream-dark bg-card px-4 py-3">
-        <button
-          type="button"
-          onClick={() => window.close()}
-          className="text-sm text-warm-gray transition-colors hover:text-text"
-        >
-          ← Cerrar
-        </button>
-        <p className="text-sm text-warm-gray">
-          Remito {remito.numero} · {remito.cliente_nombre}
-        </p>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="min-h-[44px] rounded-xl bg-brot px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brot-dark"
-        >
-          Imprimir o guardar PDF
-        </button>
-      </div>
-
-      <Hoja remito={remito} copia="ORIGINAL" />
-      <Hoja remito={remito} copia="DUPLICADO" />
-    </div>
+    <HojaImprimible<Remito>
+      url={`/api/entregas-b2b/remito/${params.tipo}/${params.id}`}
+      mensajeError="No se pudo cargar el remito"
+      titulo={(r) => `Remito ${r.numero} · ${r.cliente_nombre}`}
+    >
+      {/* Dos hojas y no dos mitades de una: una vuelve firmada al obrador. */}
+      {(remito) => (
+        <>
+          <Hoja remito={remito} copia="ORIGINAL" />
+          <Hoja remito={remito} copia="DUPLICADO" />
+        </>
+      )}
+    </HojaImprimible>
   );
 }

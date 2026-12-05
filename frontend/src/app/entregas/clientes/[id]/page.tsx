@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
-import { loadPermissions } from "@/lib/permissions";
+import { useEsAdmin } from "@/lib/permissions";
 import { formatARS, formatCantidad, formatDate } from "@/lib/format";
 import { Tarjeta, Panel, Fila } from "@/components/stats/common";
 import { EstadoPedidoBadge } from "@/components/EstadoPedidoBadge";
@@ -87,16 +87,10 @@ function estadoPortal(c: Cuenta["cliente"]): { texto: string; clase: string } {
 export default function CuentaCliente() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [esAdmin, setEsAdmin] = useState<boolean | null>(null);
+  const esAdmin = useEsAdmin();
   const [data, setData] = useState<Cuenta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [abierto, setAbierto] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    loadPermissions()
-      .then((p) => setEsAdmin(p.role === "admin"))
-      .catch(() => setEsAdmin(false));
-  }, []);
 
   useEffect(() => {
     if (esAdmin !== true) return;

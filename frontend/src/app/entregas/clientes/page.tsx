@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
-import { loadPermissions } from "@/lib/permissions";
+import { useEsAdmin } from "@/lib/permissions";
 import { useToast } from "@/components/Toast";
 
 interface ClienteB2B {
@@ -216,7 +216,7 @@ export default function ClientesB2BPage() {
   const { toast } = useToast();
   const [clientes, setClientes] = useState<ClienteB2B[]>([]);
   // Para decidir si se ofrece el enlace a la ficha de cuenta, que es admin.
-  const [esAdmin, setEsAdmin] = useState(false);
+  const esAdmin = useEsAdmin();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -238,12 +238,6 @@ export default function ClientesB2BPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    loadPermissions()
-      .then((p) => setEsAdmin(p.role === "admin"))
-      .catch(() => setEsAdmin(false));
-  }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();

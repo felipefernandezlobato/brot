@@ -3,8 +3,8 @@
 /* Estadisticas mensuales del panel de inicio.
  *
  * Solo admin: a diferencia del resto del panel, que es operativo, esto muestra
- * facturacion, margen y la concentracion de clientes. Se usa loadPermissions()
- * (ya cacheado) para leer el rol, asi que no suma un request.
+ * facturacion, margen y la concentracion de clientes. Se usa `useEsAdmin()`
+ * (sobre el `loadPermissions` ya cacheado), asi que no suma un request.
  *
  * El endpoint devuelve TODOS los meses en una sola respuesta, asi que cambiar
  * de mes es instantaneo y no vuelve a pedir nada.
@@ -13,7 +13,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { formatARS } from "@/lib/format";
-import { loadPermissions } from "@/lib/permissions";
+import { useEsAdmin } from "@/lib/permissions";
 import {
   Fila,
   Panel,
@@ -72,16 +72,10 @@ interface MensualData {
 }
 
 export function EstadisticasMensuales() {
-  const [esAdmin, setEsAdmin] = useState<boolean | null>(null);
+  const esAdmin = useEsAdmin();
   const [data, setData] = useState<MensualData | null>(null);
   const [idx, setIdx] = useState(0);
   const [error, setError] = useState(false);
-
-  useEffect(() => {
-    loadPermissions()
-      .then((p) => setEsAdmin(p.role === "admin"))
-      .catch(() => setEsAdmin(false));
-  }, []);
 
   useEffect(() => {
     if (!esAdmin) return;

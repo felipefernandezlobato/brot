@@ -29,6 +29,10 @@ export function clearPermissionsCache() {
  *  backend van con `require_admin` pelado.
  *
  *  Esconder el boton es solo cortesia: el porton de verdad es el backend.
+ *
+ *  Nacio con la factura (2026-12-05) y las otras tres pantallas se migraron
+ *  en el mismo cambio. Un helper nuevo conviviendo con las copias que venia
+ *  a sustituir es justo lo que produce la deriva que este repo documenta.
  */
 export function useEsAdmin(): boolean | null {
   const [esAdmin, setEsAdmin] = useState<boolean | null>(null);
