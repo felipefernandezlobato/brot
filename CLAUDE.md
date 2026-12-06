@@ -1299,6 +1299,17 @@ en 297 clavados. Los 50 mm siguen por encima del mínimo de 150 px (§3.4).
 Verificado generando el PDF: 1 página y las tipografías de marca incrustadas.
 `.remito-root` pasó a llamarse `.hoja-root`, que es lo que es.
 
+**Todo lo que NO es el papel vive en `components/HojaImprimible.tsx`**: la
+carga del dato, los estados, la barra `no-print` y el doble
+`requestAnimationFrame` (el primero corre antes de que el navegador pinte y el
+preview saldría vacío). Cada página aporta solo sus hojas — dos el remito, una
+la factura. Es la mitad de navegador de lo que `services/comprobantes.py` hace
+en el backend; estuvo copiado literal unas horas y se unificó el mismo día.
+`.hoja-root` lleva **`align-items: safe center` y no `center`**: el folio mide
+210 mm fijos, así que en un móvil de 390 px el centrado normal deja el borde
+izquierdo en −202 px, **fuera de la zona desplazable** — no se llega ni al
+logo. Es la misma trampa que el `justify-around` del `BottomNav`.
+
 **`alicuota_de_linea()` (`services/factura.py`) devuelve hoy `producto.iva_pct`
 a secas, y existe igual**: es el único punto a tocar el día que la alícuota se
 congele en la línea, como ya se congelan el precio, el costo y el recargo. Hace
