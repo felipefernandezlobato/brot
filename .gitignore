@@ -75,3 +75,13 @@ backend/scripts/snapshot_*.json
 # Workspace de VS Code: es la configuracion del editor de cada uno, no del
 # proyecto. `.vscode/` ya esta mas arriba, pero este archivo vive en la raiz.
 *.code-workspace
+
+# Papeles que se dejan caer en la raiz para consultarlos: constancias de AFIP,
+# facturas, contratos. Llevan CUIT, domicilio y razon social, y ESTE REPO ES
+# PUBLICO -- lo que entra una vez en git se queda para siempre (ya costo rotar
+# el rol de Neon el 2026-10-16). Los datos del emisor viven en las variables
+# EMISOR_*, nunca en un archivo.
+#
+# ANCLADO A LA RAIZ, igual que `/*.png` de arriba: `*.pdf` a secas escondería
+# los dos PDF del manual de identidad, que SI van al repo.
+/*.pdf
