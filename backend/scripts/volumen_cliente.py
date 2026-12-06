@@ -82,6 +82,15 @@ def escenario_diario(dias, prods, semanas, por_semana_prod, por_prod,
     (algoritmo LPT: de mayor a menor, cada producto al grupo que va mas flojo).
     Medialunas y croissant son el 50% del volumen de Olula, asi que una
     particion que los deje juntos hace un dia el doble que el otro.
+
+    OJO AL LEER LA SALIDA: balancear el TOTAL no balancea DENTRO de cada
+    categoria, y eso no se ve en la linea de "Balance entre grupos". Medido
+    con Olula el 2026-12-05: los totales quedan parejos, pero Panes sale
+    56 u/semana en un grupo contra 142 en el otro -- 19 contra 47 por
+    entrega. Para el obrador eso es un dia de hornada chica y otro de
+    hornada grande, que es justo lo que un reparto diario deberia evitar.
+    Si molesta, la correccion es correr el LPT por categoria en vez de sobre
+    la lista entera; quedo sin hacer porque nadie lo pidio todavia.
     """
     import statistics
 
