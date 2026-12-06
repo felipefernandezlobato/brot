@@ -47,6 +47,29 @@ ALICUOTAS_VALIDAS: tuple[float, ...] = (0.0, 10.5, 21.0, 27.0)
 # el lado barato de equivocarse (cobrar IVA de menos).
 ALICUOTA_POR_DEFECTO: float = 21.0
 
+# La condicion del RECEPTOR frente al IVA: quien recibe la factura, no quien la
+# emite. Es LA definicion -- la validan los schemas del portal y los del
+# obrador, y `GET /api/constantes/condiciones-iva` se la sirve a las dos
+# pantallas. Hasta el 2026-12-06 vivia solo como una constante de JavaScript en
+# `entregas/clientes/page.tsx`; una segunda copia para el portal habria sido
+# literalmente el fallo de `EstadoPedidoBadge` otra vez.
+#
+# Son estas cuatro y no la tabla entera de ARCA (que tiene ademas Sujeto No
+# Categorizado, IVA Liberado, Proveedor del Exterior y alguna mas): ninguna de
+# esas le aplica a los clientes de una panaderia, y una vez validado en el
+# schema lo que no este aqui es inguardable desde las dos pantallas. Mejor
+# cuatro ciertas que ocho por si acaso; agregar una es esta linea.
+#
+# **No valida `EMISOR_CONDICION_IVA`**, aunque sea el mismo dominio: eso es una
+# variable de entorno y, si no validara, la factura dejaria de salir entera en
+# vez de salir con un campo raro. Ver `services/emisor.py`.
+CONDICIONES_RECEPTOR: tuple[str, ...] = (
+    "Responsable Inscripto",
+    "Monotributista",
+    "Exento",
+    "Consumidor Final",
+)
+
 _CENTAVO = Decimal("0.01")
 
 

@@ -1317,6 +1317,87 @@ falta el día que ARCA mueva una tasa o que se reclasifique un producto — sin
 snapshot, reimprimir una factura vieja da un documento distinto del que el
 cliente tiene en la mano.
 
+### El cliente carga sus propios datos fiscales (2026-12-06)
+
+La factura necesita razón social, CUIT, condición frente al IVA y domicilio
+fiscal, y **BROT no los tiene**: al montarla, las 7 fichas de producción
+estaban sin CUIT y sin condición. Pedirlos por WhatsApp y transcribirlos es el
+mismo viaje con un paso más donde equivocarse, así que los carga el cliente
+desde `/cliente/cuenta` (`PUT /api/auth/cliente/me`) y el obrador se los pide
+con el botón **Pedir datos** de `/entregas/clientes`
+(`POST /api/clientes-b2b/{id}/pedir-datos-fiscales`).
+
+**`razon_social` ≠ `nombre`, y `domicilio_fiscal` ≠ `direccion`. Son dos
+columnas nuevas justamente para que no se pisen.** `nombre` es el apodo con el
+que el obrador conoce al cliente ("Creme") y está congelado dentro de los
+`referencia_origen` de sus entregas, así que ni se reutiliza ni lo toca el
+cliente; `direccion` es a dónde va el pan, y que el cliente escriba ahí su
+domicilio legal le cambiaría el reparto al obrador sin que nadie se entere. La
+factura imprime `razon_social or nombre` y `domicilio_fiscal or direccion`
+(`_legal()` en `services/factura.py`), y cuando cae al apodo **la hoja lo dice
+impreso** vía `receptor.es_apodo`, igual que ya avisaba de un CUIT ausente.
+**El remito sigue usando `nombre` a propósito** (ver la sección del remito): lo
+lee el que reparte.
+
+**Toda la validación vive en `services/datos_fiscales.py` y lanza
+`HTTPException` con un `detail` que es un string en castellano, nunca un
+`field_validator`.** No es estilo: `apiClienteFetch` junta los `msg` crudos de
+Pydantic, que salen en inglés y con "Value error, " pegado delante, y
+`apiFetch` ni siquiera parsea la lista — volcaría el JSON entero en un toast.
+Los dos sí muestran tal cual un `detail` string. **Este es el patrón para
+cualquier campo nuevo que tipee un cliente.** Las dos puertas de escritura (el
+portal y `PUT /api/clientes-b2b/{id}`) llaman a la misma `normalizar()`, para
+que un CUIT no se pueda guardar bien por una y mal por la otra.
+
+**El 409 de CUIT repetido NO nombra al otro cliente cuando pregunta el
+portal.** Con el nombre, cualquier cliente logueado podría ir probando CUIT y
+sacar la lista de a quién le vende BROT — el mismo criterio por el que
+`/recuperar` responde igual exista o no la cuenta. El obrador sí lo recibe
+(`revelar_nombre=True`), porque ya ve la lista entera en la pantalla de al
+lado. Hay un test por cada lado; nació filtrando y lo cazó la revisión.
+
+**Los largos se validan a mano (`LARGOS`) aunque la columna ya tenga tope.**
+`razon_social` es `String(200)`: pasarse da un `DataError` de Postgres, o sea
+un 500 opaco que no dice ni qué campo fue. **SQLite no recorta ni se queja**,
+así que sin el chequeo explícito los tests pasan y el fallo aparece recién en
+producción.
+
+**`CONDICIONES_RECEPTOR` (`services/iva.py`) es la única lista**, servida por
+`GET /api/constantes/condiciones-iva` (sin auth: es una constante de dominio, y
+la piden los dos mundos de token) y consumida por el hook
+`lib/condiciones-iva.ts`. Mismo caso que `EstadoPedidoBadge`: escrita a mano en
+el navegador, la pantalla acabaría ofreciendo una opción que el guardado
+rechaza.
+
+**El correo va SÍNCRONO, sin `BackgroundTasks`, y es la excepción correcta.**
+Ese patrón existe para que un SMTP caído no se lleve por delante algo que había
+que guardar; aquí no se guarda nada, es un envío puro disparado a mano, y el
+panadero necesita ver si salió (devuelve `{enviado, email}`, como `/invitar`).
+No lleva token de un solo uso: el enlace va a `/cliente/cuenta` y el cliente
+entra con su contraseña — por eso el endpoint exige que ya tenga acceso al
+portal, o el correo lo dejaría frente a un login que no puede pasar.
+
+**Un campo nuevo en `ClienteB2B` toca siete sitios** y se olvida cualquiera de
+ellos sin que nada falle: el modelo, `ClienteB2BCreate`/`Update`/`Out`,
+`_cliente_out` y `_me_out` (que se arman campo a campo), el formulario de
+`/entregas/clientes` (interface + `EMPTY_FORM` + `startEdit` + los dos
+`JSON.stringify`) y la migración.
+
+**Los datos del receptor se leen EN VIVO, no se congelan en el comprobante.**
+Decisión de Felipe (2026-12-06) con el coste a la vista: si el cliente corrige
+su CUIT después de recibir una factura, reimprimirla da un papel distinto del
+que tiene en la mano. Se acepta porque **todavía no se emitió ninguna factura**,
+así que hoy no hay nada que proteger. **El disparador para congelarlos es
+mandar la primera factura de verdad**, y va junto con el snapshot de
+`alicuota_de_linea` y la tabla de comprobantes que pide ARCA.
+
+**El CUIT de BROT no se escribe en el código ni en un test ni en un
+docstring** — vive en `EMISOR_CUIT`. Estuvo tres veces en docstrings de
+ejemplo y lo cazó la revisión: este repo es público y lo que entra una vez en
+git se queda para siempre, que es exactamente lo que ya costó rotar el rol de
+Neon el 2026-10-16. Los CUIT de los ejemplos y de los tests son sintéticos con
+el verificador calculado (`20-12345678-6`, `30-00000009-0`).
+
 ### Editar las líneas de un pedido del portal ya entregado (2026-12-01)
 
 **No hay endpoint para esto.** Un `PedidoCliente` solo admite cambiar estado y

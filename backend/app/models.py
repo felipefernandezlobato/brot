@@ -608,6 +608,9 @@ class ClienteB2B(Base):
     nombre: Mapped[str] = mapped_column(sa.String(200))
     email: Mapped[Optional[str]] = mapped_column(sa.String(200), unique=True, nullable=True)
     password_hash: Mapped[Optional[str]] = mapped_column(sa.String(200), nullable=True)
+    # La direccion de ENTREGA: donde va el pan. El formulario del obrador la
+    # etiqueta asi y es la que usa el reparto. NO es el domicilio fiscal, que
+    # vive aparte abajo -- ver el comentario de `domicilio_fiscal`.
     direccion: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
     telefono: Mapped[Optional[str]] = mapped_column(sa.String(50), nullable=True)
     contacto: Mapped[Optional[str]] = mapped_column(sa.String(200), nullable=True)
@@ -620,6 +623,16 @@ class ClienteB2B(Base):
     # la izquierda no se puede perder.
     cuit: Mapped[Optional[str]] = mapped_column(sa.String(20), nullable=True)
     condicion_iva: Mapped[Optional[str]] = mapped_column(sa.String(50), nullable=True)
+    # El nombre LEGAL, que casi nunca es `nombre`: ese es el apodo del obrador
+    # ("Creme") y esta congelado dentro de los `referencia_origen` de sus
+    # entregas, asi que no se puede reutilizar ni dejar que el cliente lo
+    # cambie. Vacio = no lo dieron, y la factura cae a `nombre`.
+    razon_social: Mapped[Optional[str]] = mapped_column(sa.String(200), nullable=True)
+    # El domicilio LEGAL, distinto de `direccion` (la de entrega). Existe
+    # porque desde que el cliente edita sus propios datos, un solo campo
+    # significaria que escribir el domicilio legal le pisa al obrador la
+    # direccion de reparto sin que nadie se entere. Vacio = cae a `direccion`.
+    domicilio_fiscal: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True, server_default=sa_text("true"))
     created_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime, nullable=True)
 

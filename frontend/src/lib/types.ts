@@ -15,6 +15,15 @@ export interface Cliente {
   email_verificado: boolean;
   aprobado: boolean;
   puede_pedir: boolean;
+  // Datos fiscales, que el cliente carga el mismo en /cliente/cuenta.
+  // `direccion` (arriba) es la de ENTREGA y para el es de solo lectura;
+  // `domicilio_fiscal` es el legal. Son dos cosas distintas a proposito: ver
+  // el modelo ClienteB2B en el backend.
+  razon_social?: string | null;
+  cuit?: string | null;
+  condicion_iva?: string | null;
+  domicilio_fiscal?: string | null;
+  datos_fiscales_completos: boolean;
 }
 
 export interface Categoria {

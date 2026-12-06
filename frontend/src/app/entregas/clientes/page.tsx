@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { useCondicionesIva } from "@/lib/condiciones-iva";
 import { useEsAdmin } from "@/lib/permissions";
 import { useToast } from "@/components/Toast";
 
@@ -15,28 +16,24 @@ interface ClienteB2B {
   tiene_acceso: boolean;
   email_verificado: boolean;
   aprobado: boolean;
+  // La de ENTREGA. El domicilio fiscal es otro campo: ver abajo.
   direccion: string | null;
   telefono: string | null;
   contacto: string | null;
   notas: string | null;
   dia_entrega_preferido: string | null;
   is_active: boolean;
-  // Solo los usa la factura imprimible. Nullable los dos: la mayoria de las
-  // fichas existen desde antes y se van completando.
+  // Solo los usa la factura imprimible, y el propio cliente los carga desde
+  // /cliente/cuenta. Nullables todos: la mayoria de las fichas existen desde
+  // antes y se van completando.
+  razon_social: string | null;
   cuit: string | null;
   condicion_iva: string | null;
+  domicilio_fiscal: string | null;
+  // Lo calcula el backend (`datos_fiscales.estan_completos`): es la respuesta
+  // a "¿a este le puedo facturar ya?", que es lo que se mira aqui.
+  datos_fiscales_completos: boolean;
 }
-
-/* Las categorias de ARCA que puede tener un cliente de esta panaderia. Un
-   desplegable y no texto libre: es un dato que se imprime en la factura, y
-   "resp. inscripto" / "RI" / "Responsable Inscripto" escritos a mano en
-   fichas distintas serian el mismo estado con tres caras. */
-const CONDICIONES_IVA = [
-  "Responsable Inscripto",
-  "Monotributista",
-  "Exento",
-  "Consumidor Final",
-];
 
 const EMPTY_FORM = {
   nombre: "",
@@ -46,8 +43,10 @@ const EMPTY_FORM = {
   direccion: "",
   notas: "",
   dia_entrega_preferido: "",
+  razon_social: "",
   cuit: "",
   condicion_iva: "",
+  domicilio_fiscal: "",
 };
 
 type FormState = typeof EMPTY_FORM;
@@ -59,6 +58,7 @@ function ClienteForm({
   saving,
   submitLabel,
   onCancel,
+  condiciones,
 }: {
   form: FormState;
   onChange: (f: FormState) => void;
@@ -66,6 +66,7 @@ function ClienteForm({
   saving: boolean;
   submitLabel: string;
   onCancel?: () => void;
+  condiciones: string[];
 }) {
   return (
     <form onSubmit={onSubmit}>
@@ -136,6 +137,43 @@ function ClienteForm({
           />
         </div>
 
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-medium text-warm-gray mb-1">
+            Dirección de entrega
+          </label>
+          <input
+            type="text"
+            value={form.direccion}
+            onChange={(e) => onChange({ ...form, direccion: e.target.value })}
+            placeholder="A dónde le llevamos el pedido"
+            className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
+          />
+        </div>
+
+        {/* Los cuatro de abajo salen en la factura y el propio cliente los
+            carga desde el portal (boton "Pedir datos"). Aqui se pueden
+            escribir igual: hay clientes de reparto sin acceso al portal, y
+            alguno manda su constancia por WhatsApp. */}
+        <div className="sm:col-span-2 pt-2 border-t border-cream-dark">
+          <p className="text-xs font-medium text-brot">Datos para la factura</p>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-warm-gray mb-1">
+            Razón social
+          </label>
+          <input
+            type="text"
+            value={form.razon_social}
+            onChange={(e) => onChange({ ...form, razon_social: e.target.value })}
+            placeholder="El nombre legal, si difiere"
+            className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
+          />
+          <p className="text-[11px] text-warm-gray mt-1">
+            Vacío = la factura sale a nombre del de arriba.
+          </p>
+        </div>
+
         <div>
           <label className="block text-xs font-medium text-warm-gray mb-1">CUIT</label>
           <input
@@ -147,7 +185,7 @@ function ClienteForm({
             className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-brot/30"
           />
           <p className="text-[11px] text-warm-gray mt-1">
-            Solo para la factura. Sin él, el papel sale avisando que falta.
+            Sin él, el papel sale avisando que falta.
           </p>
         </div>
 
@@ -155,27 +193,35 @@ function ClienteForm({
           <label className="block text-xs font-medium text-warm-gray mb-1">
             Condición frente al IVA
           </label>
+          {/* Un desplegable y no texto libre: es un dato que se imprime, y
+              "resp. inscripto" / "RI" / "Responsable Inscripto" escritos a
+              mano en fichas distintas serian el mismo estado con tres caras. */}
           <select
             value={form.condicion_iva}
             onChange={(e) => onChange({ ...form, condicion_iva: e.target.value })}
             className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
           >
             <option value="">Sin especificar</option>
-            {CONDICIONES_IVA.map((c) => (
+            {condiciones.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
         </div>
 
-        <div className="sm:col-span-2">
-          <label className="block text-xs font-medium text-warm-gray mb-1">Dirección</label>
+        <div>
+          <label className="block text-xs font-medium text-warm-gray mb-1">
+            Domicilio fiscal
+          </label>
           <input
             type="text"
-            value={form.direccion}
-            onChange={(e) => onChange({ ...form, direccion: e.target.value })}
-            placeholder="Dirección de entrega"
+            value={form.domicilio_fiscal}
+            onChange={(e) => onChange({ ...form, domicilio_fiscal: e.target.value })}
+            placeholder="El de la constancia de AFIP"
             className="w-full px-3 py-2 border border-cream-dark rounded-lg bg-cream text-sm focus:outline-none focus:ring-2 focus:ring-brot/30"
           />
+          <p className="text-[11px] text-warm-gray mt-1">
+            Vacío = usamos la dirección de entrega.
+          </p>
         </div>
 
         <div className="sm:col-span-2">
@@ -217,6 +263,7 @@ export default function ClientesB2BPage() {
   const [clientes, setClientes] = useState<ClienteB2B[]>([]);
   // Para decidir si se ofrece el enlace a la ficha de cuenta, que es admin.
   const esAdmin = useEsAdmin();
+  const condiciones = useCondicionesIva();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -252,8 +299,10 @@ export default function ClientesB2BPage() {
           contacto: newForm.contacto || null,
           telefono: newForm.telefono || null,
           direccion: newForm.direccion || null,
+          razon_social: newForm.razon_social || null,
           cuit: newForm.cuit || null,
           condicion_iva: newForm.condicion_iva || null,
+          domicilio_fiscal: newForm.domicilio_fiscal || null,
           notas: newForm.notas || null,
           dia_entrega_preferido: newForm.dia_entrega_preferido || null,
           is_active: true,
@@ -292,6 +341,29 @@ export default function ClientesB2BPage() {
       toast(err instanceof Error ? err.message : "No se pudo invitar", "error");
     } finally {
       setInvitando(null);
+    }
+  };
+
+  const [pidiendo, setPidiendo] = useState<number | null>(null);
+
+  /** Le manda un correo al cliente pidiendole que cargue el CUIT y lo demas.
+   *
+   *  No hay token ni enlace magico: el correo lo lleva a /cliente/cuenta y
+   *  entra con su contraseña de siempre. Por eso el boton solo aparece si ya
+   *  tiene acceso al portal -- sin acceso, el correo lo mandaria a una puerta
+   *  que no puede abrir. */
+  const pedirDatos = async (c: ClienteB2B) => {
+    setPidiendo(c.id);
+    try {
+      const r = await apiFetch<{ enviado: boolean; email: string }>(
+        `/api/clientes-b2b/${c.id}/pedir-datos-fiscales`, { method: "POST" }
+      );
+      if (r.enviado) toast(`Se lo pedimos a ${r.email}`);
+      else toast("No se pudo enviar el correo. Revisá la configuración de envío.", "error");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "No se pudo enviar", "error");
+    } finally {
+      setPidiendo(null);
     }
   };
 
@@ -343,8 +415,10 @@ export default function ClientesB2BPage() {
       contacto: c.contacto ?? "",
       telefono: c.telefono ?? "",
       direccion: c.direccion ?? "",
+      razon_social: c.razon_social ?? "",
       cuit: c.cuit ?? "",
       condicion_iva: c.condicion_iva ?? "",
+      domicilio_fiscal: c.domicilio_fiscal ?? "",
       notas: c.notas ?? "",
       dia_entrega_preferido: c.dia_entrega_preferido ?? "",
     });
@@ -364,8 +438,10 @@ export default function ClientesB2BPage() {
           contacto: editForm.contacto || null,
           telefono: editForm.telefono || null,
           direccion: editForm.direccion || null,
+          razon_social: editForm.razon_social || null,
           cuit: editForm.cuit || null,
           condicion_iva: editForm.condicion_iva || null,
+          domicilio_fiscal: editForm.domicilio_fiscal || null,
           notas: editForm.notas || null,
           dia_entrega_preferido: editForm.dia_entrega_preferido || null,
         }),
@@ -486,6 +562,7 @@ export default function ClientesB2BPage() {
                     saving={saving}
                     submitLabel="Guardar cambios"
                     onCancel={() => setEditId(null)}
+                    condiciones={condiciones}
                   />
                 </div>
               );
@@ -533,6 +610,17 @@ export default function ClientesB2BPage() {
                           Portal
                         </span>
                       )}
+                      {/* Solo se avisa de lo que falta, nunca de lo que esta.
+                          Una etiqueta verde en las siete fichas no dice nada
+                          y esconde a la que si la necesita. */}
+                      {c.is_active && !c.datos_fiscales_completos && (
+                        <span
+                          className="text-xs text-orange-700 bg-orange-50 px-1.5 py-0.5 rounded"
+                          title="Falta el CUIT, la condición frente al IVA o el domicilio"
+                        >
+                          Sin datos de factura
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warm-gray">
                       {c.contacto && <span>{c.contacto}</span>}
@@ -566,6 +654,28 @@ export default function ClientesB2BPage() {
                       >
                         Ver cuenta
                       </Link>
+                    )}
+                    {/* Aparece solo si FALTAN datos, pero entonces aparece
+                        aunque no se pueda enviar: deshabilitado y diciendo
+                        por que. Esconderlo dejaria al que mira la ficha sin
+                        saber si el boton no esta o si el cliente ya los tiene.
+                        El quinto boton envuelve a una segunda linea, que es lo
+                        que el flex-wrap de arriba existe para hacer. */}
+                    {c.is_active && !c.datos_fiscales_completos && (
+                      <button
+                        onClick={() => pedirDatos(c)}
+                        disabled={!c.email || !c.tiene_acceso || pidiendo === c.id}
+                        title={
+                          !c.email
+                            ? "Sin correo no se le puede pedir. Cargáselo en Editar."
+                            : !c.tiene_acceso
+                            ? "El correo lo manda a su cuenta del portal: dale acceso primero."
+                            : "Mandarle un correo pidiéndole el CUIT y su condición frente al IVA"
+                        }
+                        className="px-3 py-2 text-sm text-brot hover:text-brot-dark transition-colors min-h-[44px] disabled:opacity-40"
+                      >
+                        {pidiendo === c.id ? "Enviando..." : "Pedir datos"}
+                      </button>
                     )}
                     {c.email && c.is_active && (
                       <button
@@ -608,6 +718,7 @@ export default function ClientesB2BPage() {
           onSubmit={handleCreate}
           saving={saving}
           submitLabel="Crear cliente"
+          condiciones={condiciones}
         />
       </div>
     </div>

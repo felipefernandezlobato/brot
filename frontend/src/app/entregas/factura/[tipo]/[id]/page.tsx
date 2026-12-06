@@ -62,6 +62,9 @@ interface Factura {
   };
   receptor: {
     nombre: string;
+    // true cuando `razon_social` estaba vacia y el nombre que sale es el
+    // apodo interno del obrador ("Creme"), que no es un nombre legal.
+    es_apodo: boolean;
     domicilio: string;
     telefono: string;
     cuit: string;
@@ -218,6 +221,15 @@ function Hoja({ f }: { f: Factura }) {
             <Campo etiqueta="" valor={f.receptor.condicion_iva} />
             {f.advertencias.receptor_sin_cuit && (
               <p className="text-[8.5pt] text-red-600">Sin CUIT registrado</p>
+            )}
+            {/* Se imprime, sin `no-print`: igual que el aviso de CUIT, lo que
+                el papel no puede afirmar tiene que viajar dicho. El de arriba
+                puede ser el apodo con el que el obrador lo conoce, no su
+                nombre legal, y en una factura eso no es lo mismo. */}
+            {f.receptor.es_apodo && (
+              <p className="text-[8.5pt] text-red-600">
+                Sin razón social registrada (este es el nombre interno)
+              </p>
             )}
           </div>
         </div>

@@ -70,6 +70,31 @@ class ClienteOut(BaseModel):
     email_verificado: bool = True
     aprobado: bool = True
     puede_pedir: bool = True
+    # Datos fiscales: el cliente los carga el mismo desde /cliente/cuenta.
+    # `direccion` (la de ENTREGA) va arriba y es de solo lectura para el.
+    razon_social: Optional[str] = None
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
+    domicilio_fiscal: Optional[str] = None
+    datos_fiscales_completos: bool = False
+
+
+class ClienteDatosFiscales(BaseModel):
+    """Lo que el cliente puede cambiar de su propia ficha.
+
+    La lista blanca ES el schema, no hay otra: `nombre`, `email` y `direccion`
+    no estan declarados, asi que mandarlos a mano no llega al modelo.
+    `nombre` esta congelado dentro de los `referencia_origen` de sus entregas,
+    `email` es su identidad de login, y `direccion` es la de ENTREGA, que la
+    pone el obrador para repartir -- la legal es `domicilio_fiscal`. Hay un
+    test que falla si alguien añade un campo aqui.
+    """
+
+    razon_social: Optional[str] = None
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
+    domicilio_fiscal: Optional[str] = None
+    telefono: Optional[str] = None
 
 
 # --- Permissions ---
@@ -990,8 +1015,16 @@ class ClienteB2BCreate(BaseModel):
     is_active: bool = True
     # Solo los lee la factura. Opcionales: una ficha sin ellos sigue sirviendo
     # para repartir, que es para lo que se creo la mayoria.
+    #
+    # `cuit` y `condicion_iva` NO llevan `field_validator` a proposito: el 422
+    # de Pydantic le llega al navegador en ingles o directamente como JSON
+    # crudo. Los valida `services/datos_fiscales.py::normalizar`, que lanza un
+    # 422 con `detail` string. Ver su docstring.
     cuit: Optional[str] = None
     condicion_iva: Optional[str] = None
+    razon_social: Optional[str] = None
+    # Distinto de `direccion`, que es la de ENTREGA. Ver el modelo.
+    domicilio_fiscal: Optional[str] = None
 
 
 class ClienteB2BUpdate(BaseModel):
@@ -1005,6 +1038,8 @@ class ClienteB2BUpdate(BaseModel):
     is_active: Optional[bool] = None
     cuit: Optional[str] = None
     condicion_iva: Optional[str] = None
+    razon_social: Optional[str] = None
+    domicilio_fiscal: Optional[str] = None
 
 
 class ClienteB2BOut(BaseModel):
@@ -1027,6 +1062,11 @@ class ClienteB2BOut(BaseModel):
     is_active: bool
     cuit: Optional[str] = None
     condicion_iva: Optional[str] = None
+    razon_social: Optional[str] = None
+    domicilio_fiscal: Optional[str] = None
+    # Para que la lista marque de un pantallazo a quien le falta algo para
+    # facturar, sin abrir ficha por ficha.
+    datos_fiscales_completos: bool = False
 
 
 class LineaEntregaB2BIn(BaseModel):

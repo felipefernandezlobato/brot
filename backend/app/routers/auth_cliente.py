@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import ClienteB2B
 from app.schemas import (
     CambiarPassword,
+    ClienteDatosFiscales,
     ClienteLogin,
     ClienteOut,
     ClienteRegistro,
@@ -17,6 +18,7 @@ from app.schemas import (
     TokenResponse,
     VerificarEmail,
 )
+from app.services import datos_fiscales
 from app.services.acceso_cliente import (
     avisar_alta_a_brot,
     avisar_password_cambiada,
@@ -136,8 +138,11 @@ def login(data: ClienteLogin, db: Session = Depends(get_db)):
     return {"token": create_cliente_token(cliente.id)}
 
 
-@router.get("/me", response_model=ClienteOut)
-def me(cliente: ClienteB2B = Depends(get_current_cliente)):
+def _me_out(cliente: ClienteB2B) -> ClienteOut:
+    """`ClienteOut` se arma campo por campo, asi que un campo nuevo en el
+    schema no sale hasta anadirlo AQUI. Compartido por GET y PUT para que la
+    respuesta del guardado no pueda quedarse corta respecto de la de lectura.
+    """
     return ClienteOut(
         id=cliente.id,
         email=cliente.email or "",
@@ -147,7 +152,48 @@ def me(cliente: ClienteB2B = Depends(get_current_cliente)):
         email_verificado=bool(cliente.email_verificado_at),
         aprobado=bool(cliente.aprobado_at),
         puede_pedir=cliente.puede_pedir,
+        razon_social=cliente.razon_social,
+        cuit=cliente.cuit,
+        condicion_iva=cliente.condicion_iva,
+        domicilio_fiscal=cliente.domicilio_fiscal,
+        datos_fiscales_completos=datos_fiscales.estan_completos(cliente),
     )
+
+
+@router.get("/me", response_model=ClienteOut)
+def me(cliente: ClienteB2B = Depends(get_current_cliente)):
+    return _me_out(cliente)
+
+
+@router.put("/me", response_model=ClienteOut)
+def actualizar_mis_datos(
+    data: ClienteDatosFiscales,
+    cliente: ClienteB2B = Depends(get_current_cliente),
+    db: Session = Depends(get_db),
+):
+    """El cliente carga sus propios datos fiscales.
+
+    `get_current_cliente` y NO `get_cliente_aprobado`: un cliente pendiente de
+    aprobacion tiene que poder completar su ficha -- es justo cuando mas le
+    falta -- igual que ya puede cambiar su contrasena estando pendiente.
+
+    Lo que puede tocar lo define el schema, que no declara `nombre`, `email`
+    ni `direccion`. Esa ultima es la de ENTREGA, la que carga el obrador para
+    repartir: si el cliente escribiera aqui su domicilio legal se la pisaria
+    sin que nadie se entere. El domicilio legal va en `domicilio_fiscal`.
+
+    Devuelve el cliente entero y no 204 para que la pantalla se quede con lo
+    que de verdad se guardo (el CUIT normalizado, por ejemplo) en vez de con
+    lo que tecleo.
+    """
+    campos = datos_fiscales.normalizar(
+        db, data.model_dump(exclude_unset=True), cliente_id=cliente.id
+    )
+    for clave, valor in campos.items():
+        setattr(cliente, clave, valor)
+    db.commit()
+    db.refresh(cliente)
+    return _me_out(cliente)
 
 
 @router.post("/recuperar", status_code=202)

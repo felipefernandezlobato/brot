@@ -19,7 +19,9 @@ from app.models import (
     Receta,
     User,
 )
+from app.services import datos_fiscales
 from app.services.acceso_cliente import enviar_invitacion
+from app.services.avisos_datos_fiscales import pedir_datos_fiscales
 from app.services.comprobantes import (
     cargar_registro,
     numero_comprobante,
@@ -109,6 +111,9 @@ def _cliente_out(c: ClienteB2B) -> dict:
         "is_active": c.is_active,
         "cuit": c.cuit,
         "condicion_iva": c.condicion_iva,
+        "razon_social": c.razon_social,
+        "domicilio_fiscal": c.domicilio_fiscal,
+        "datos_fiscales_completos": datos_fiscales.estan_completos(c),
     }
 
 
@@ -142,6 +147,7 @@ def create_cliente_b2b(
 ):
     campos = data.model_dump()
     campos["email"] = _email_libre(db, campos.get("email"))
+    campos = datos_fiscales.normalizar(db, campos, revelar_nombre=True)
     obj = ClienteB2B(**campos)
     # Darlo de alta uno mismo ya es aprobarlo: no tiene sentido que Felipe
     # tenga que aprobar a alguien que acaba de escribir con sus propias manos.
@@ -169,6 +175,14 @@ def update_cliente_b2b(
     campos = data.model_dump(exclude_unset=True)
     if "email" in campos:
         campos["email"] = _email_libre(db, campos["email"], excluir_id=cliente_id)
+    # Mismo validador que usa el portal, para que un CUIT no se pueda guardar
+    # bien por una puerta y mal por la otra. `revelar_nombre` solo aqui: quien
+    # entra por esta puerta ya ve la lista entera de clientes en la pantalla
+    # de al lado, asi que decirle con quien choca el CUIT no le enseña nada
+    # nuevo y le ahorra buscarlo. Desde el portal seria un oraculo.
+    campos = datos_fiscales.normalizar(
+        db, campos, cliente_id=cliente_id, revelar_nombre=True
+    )
     for key, val in campos.items():
         setattr(obj, key, val)
     db.commit()
@@ -220,6 +234,53 @@ def invitar_cliente_b2b(
 
     enviado = enviar_invitacion(db, cliente)
     db.commit()
+    return {"enviado": enviado, "email": cliente.email}
+
+
+@clientes_router.post("/{cliente_id}/pedir-datos-fiscales")
+def pedir_datos_fiscales_cliente(
+    cliente_id: int,
+    user: User = require_permission("entregas_b2b", "edit"),
+    db: Session = Depends(get_db),
+):
+    """Le pide al cliente por correo que cargue el, desde el portal, su razon
+    social, CUIT, condicion frente al IVA y domicilio fiscal.
+
+    El trabajo no es tipearlos -- son cuatro clientes -- sino que el obrador no
+    tiene ese dato y el cliente si. Pedirselo por WhatsApp y transcribirlo es
+    el mismo viaje con un paso mas donde equivocarse.
+
+    **Sincrono, como `/invitar`, y a diferencia de `avisar_pedido_nuevo`.** Ese
+    patron de `BackgroundTasks` existe para que un SMTP caido no se lleve por
+    delante algo que habia que guardar; aqui no se guarda nada, es un envio
+    puro que dispara una persona apretando un boton, y esa persona merece
+    saber si salio.
+
+    Exige acceso al portal ademas de correo: el enlace lleva a
+    `/cliente/cuenta`, asi que mandarselo a quien no tiene contrasena lo deja
+    frente a un login que no puede pasar. Para ese caso esta el boton de al
+    lado, "Dar acceso".
+    """
+    cliente = db.query(ClienteB2B).filter(ClienteB2B.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente B2B no encontrado")
+    if not cliente.email:
+        raise HTTPException(
+            status_code=422,
+            detail="Este cliente no tiene email. Agregaselo antes de pedirle los datos.",
+        )
+    if not cliente.password_hash:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Este cliente todavia no tiene acceso al portal. "
+                "Dale acceso primero y despues pedile los datos."
+            ),
+        )
+    if not cliente.is_active:
+        raise HTTPException(status_code=409, detail="El cliente esta desactivado.")
+
+    enviado = pedir_datos_fiscales(cliente.email, cliente.nombre)
     return {"enviado": enviado, "email": cliente.email}
 
 

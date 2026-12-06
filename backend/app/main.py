@@ -40,6 +40,7 @@ from app.routers import (  # noqa: E402
     categorias,
     competencia,
     congelados,
+    constantes,
     diagnostico,
     entregas_b2b,
     ingredientes,
@@ -84,6 +85,7 @@ app.include_router(temperaturas.router)
 app.include_router(stock_movimientos.router)
 app.include_router(dashboard.router)
 app.include_router(diagnostico.router)
+app.include_router(constantes.router)
 
 
 @app.get("/api/health")

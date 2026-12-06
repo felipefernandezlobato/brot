@@ -52,6 +52,20 @@ def alicuota_de_linea(linea, producto) -> float:
     return alicuota_valida(getattr(producto, "iva_pct", None) if producto else None)
 
 
+def _legal(cliente, campo_legal: str, campo_interno: str) -> str:
+    """El dato legal del cliente, cayendo al interno cuando no lo dio.
+
+    Las dos columnas legales (`razon_social`, `domicilio_fiscal`) nacieron
+    vacias y se llenan solas segun el cliente entra al portal, asi que la
+    caida no es un caso raro: es el estado inicial de todas las fichas. Caer
+    al interno es mejor que imprimir un hueco, y para muchos clientes el
+    interno ya es el dato correcto.
+    """
+    if not cliente:
+        return ""
+    return (getattr(cliente, campo_legal, None) or getattr(cliente, campo_interno, None) or "")
+
+
 def construir_factura(db: Session, tipo: str, registro_id: int) -> dict:
     registro, cliente = cargar_registro(db, tipo, registro_id)
     productos = productos_de_lineas(db, registro.lineas)
@@ -104,9 +118,22 @@ def construir_factura(db: Session, tipo: str, registro_id: int) -> dict:
             "fecha_entrega": str(registro.fecha_entrega),
         },
         "emisor": emisor_svc.datos(),
+        # El receptor va con sus datos LEGALES, cayendo a los internos cuando
+        # no los dio. `razon_social` antes que `nombre` porque este ultimo es
+        # el apodo del obrador ("Creme"), y `domicilio_fiscal` antes que
+        # `direccion` porque esa es la de ENTREGA.
+        #
+        # Se leen EN VIVO, no congelados en el comprobante: si el cliente
+        # corrige su CUIT despues de recibir una factura, reimprimirla da un
+        # papel distinto del que tiene en la mano. Decision tomada con el
+        # coste a la vista (2026-12-06) porque todavia no se emitio ninguna
+        # factura; el snapshot va junto con la integracion real de ARCA, que
+        # necesita una tabla de comprobantes igual. Mismo razonamiento que el
+        # docstring de `alicuota_de_linea`, ahi todavia pendiente.
         "receptor": {
-            "nombre": cliente.nombre if cliente else "",
-            "domicilio": (cliente.direccion if cliente else None) or "",
+            "nombre": _legal(cliente, "razon_social", "nombre"),
+            "es_apodo": bool(cliente and not cliente.razon_social),
+            "domicilio": _legal(cliente, "domicilio_fiscal", "direccion"),
             "telefono": (cliente.telefono if cliente else None) or "",
             "cuit": (cliente.cuit if cliente else None) or "",
             "condicion_iva": (cliente.condicion_iva if cliente else None) or "",

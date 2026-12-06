@@ -334,6 +334,58 @@ def test_los_datos_fiscales_del_cliente_viajan_y_se_avisa_cuando_faltan(client, 
     assert d2["advertencias"]["receptor_sin_cuit"] is True
 
 
+def test_el_receptor_sale_con_sus_datos_legales_no_con_los_internos(client, db):
+    """`nombre` y `direccion` son internos del obrador: el apodo con el que
+    conoce al cliente y la direccion a la que le lleva el pan. En la factura
+    van la razon social y el domicilio fiscal."""
+    token = _login(client, db)
+    productos = _catalogo(db, ("Medialunas", 1110.0, 21.0))
+    cliente = _cliente(
+        db,
+        nombre="Creme",
+        direccion="Dean funes 560",
+        razon_social="Creme Heladeria SRL",
+        domicilio_fiscal="San Martin 100",
+    )
+    e = _entrega_b2b(db, cliente, productos)
+
+    r = _get(client, token, f"/api/entregas-b2b/factura/b2b/{e.id}").json()["receptor"]
+    assert r["nombre"] == "Creme Heladeria SRL"
+    assert r["domicilio"] == "San Martin 100"
+    assert r["es_apodo"] is False
+
+
+def test_sin_datos_legales_la_factura_cae_a_los_internos_y_lo_marca(client, db):
+    """Las dos columnas nacieron vacias en las siete fichas, asi que caer no
+    es el caso raro sino el estado inicial. Caer es mejor que imprimir un
+    hueco, pero la hoja tiene que poder avisar de que es un apodo."""
+    token = _login(client, db)
+    productos = _catalogo(db, ("Medialunas", 1110.0, 21.0))
+    cliente = _cliente(db, nombre="Olula", direccion="Dean funes 560")
+    e = _entrega_b2b(db, cliente, productos)
+
+    r = _get(client, token, f"/api/entregas-b2b/factura/b2b/{e.id}").json()["receptor"]
+    assert r["nombre"] == "Olula"
+    assert r["domicilio"] == "Dean funes 560"
+    assert r["es_apodo"] is True
+
+
+def test_el_remito_sigue_usando_el_apodo(client, db):
+    """No es una divergencia por descuido: el remito viaja con la mercaderia
+    y lo lee el que reparte, asi que ahi vale el nombre con el que el obrador
+    conoce al cliente. Lo que los ata es el numero, no el nombre."""
+    token = _login(client, db)
+    productos = _catalogo(db, ("Medialunas", 1110.0, 21.0))
+    cliente = _cliente(db, nombre="Creme", razon_social="Creme Heladeria SRL")
+    e = _entrega_b2b(db, cliente, productos)
+
+    remito = _get(client, token, f"/api/entregas-b2b/remito/b2b/{e.id}").json()
+    factura = _get(client, token, f"/api/entregas-b2b/factura/b2b/{e.id}").json()
+    assert remito["cliente_nombre"] == "Creme"
+    assert factura["receptor"]["nombre"] == "Creme Heladeria SRL"
+    assert remito["numero"] == factura["comprobante"]["numero"]
+
+
 # ─── Proforma ────────────────────────────────────────────────────────────────
 
 

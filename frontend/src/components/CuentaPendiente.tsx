@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { CustomerNav } from "@/components/CustomerNav";
 import { useToast } from "@/components/Toast";
 import { apiClienteFetch } from "@/lib/api-cliente";
@@ -102,7 +103,11 @@ export function CuentaPendiente({ cliente }: { cliente: Cliente }) {
               )}
             </dl>
             <p className="text-xs text-warm-gray mt-4 leading-relaxed">
-              ¿Algún dato mal? Escribinos y lo corregimos.
+              Los datos para facturarte los cargás vos en{" "}
+              <Link href="/cliente/cuenta" className="text-brot underline">
+                Mi cuenta
+              </Link>
+              . El nombre y el correo los cambiamos nosotros: escribinos.
             </p>
           </div>
         </div>
