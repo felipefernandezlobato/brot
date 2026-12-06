@@ -379,9 +379,17 @@ function ClienteDashboard({ cliente }: { cliente: Cliente }) {
                 // Un dia express no se habilita hasta saber el porcentaje: es
                 // preferible esperar a /config unos milisegundos antes que
                 // dejar confirmar un recargo que nunca se le mostro.
-                const expressDisponible = tramo === "express" && config !== null;
+                //
+                // `delivery` va DENTRO y no solo en `selectable`: esta misma
+                // variable decide el ambar y el tooltip "+5% de recargo", asi
+                // que sin ella un dia en que el cliente no recibe se pinta
+                // como una oferta y encima no se puede clicar. Con los dias
+                // por cliente se ve constantemente (a un cliente de miercoles
+                // y sabado le pasa 5 dias de cada 7).
+                const expressDisponible =
+                  delivery && tramo === "express" && config !== null;
                 const selectable =
-                  delivery && (tramo === "normal" || expressDisponible);
+                  (delivery && tramo === "normal") || expressDisponible;
 
                 return (
                   <button
