@@ -66,3 +66,12 @@ design/Manual de Identidad BROT*.pdf
 
 # Snapshots locales de seguridad que dejan los scripts one-off antes de escribir
 backend/scripts/snapshot_*.json
+
+# Capturas de pantalla que se pegan en el chat y quedan tiradas en la raiz.
+# ANCLADO A LA RAIZ a proposito (la barra inicial): `*.png` a secas escondería
+# los 34 PNG de `design/identidad/ilustraciones-png/`, que SI van al repo.
+/*.png
+
+# Workspace de VS Code: es la configuracion del editor de cada uno, no del
+# proyecto. `.vscode/` ya esta mas arriba, pero este archivo vive en la raiz.
+*.code-workspace
