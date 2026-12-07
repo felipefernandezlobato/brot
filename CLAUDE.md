@@ -1212,8 +1212,10 @@ algún día resulta que se lamina, parte sería manteca de empaste y va al bast�
 
 ### La Pizza se partió en dos tamaños (2026-12-01)
 
-Las pizzas que van a Salvador Market desde el 29/11 son de **500 g**, no de
-350. `scripts/crear_pizza_grande.py` dejó las dos como productos separados:
+Las pizzas que van a Salvador Market **desde el 18/11** son de **500 g**, no de
+350 (Felipe acotó el corte el 07/12: *"las de antes del 18 eran chicas, y
+después son grandes"*; este archivo decía 29/11, que no cuadraba con ningún
+pedido). `scripts/crear_pizza_grande.py` dejó las dos como productos separados:
 
 | | Receta | Porciones | Costo/u | PVP | Congelado | Catálogo |
 |---|---|---|---|---|---|---|
@@ -1251,6 +1253,50 @@ El congelado 20 y el catálogo 20 ya estaban ahí (el portal las agrupa junto a
 Masa Croissant); parece un error viejo, pero moverlas cambia de sitio un producto
 en el portal del cliente y Felipe no lo pidió. La grande se creó en "Masas"
 también: tenerlas las dos en el grupo equivocado es mejor que tenerlas separadas.
+
+### Reclasificar una venta NO ajusta la masa (2026-12-07)
+
+Las 10 pizzas que Salvador Market pidió del 18/11 en adelante se habían cargado
+como chicas. `scripts/reclasificar_pizzas_salvador_market.py` las pasó a Pizza
+Grande en los tres pedidos del portal (29 y 30 del 21/11, 33 del 25/11): precio
+1.010 → 1.550, costo congelado 335,46 → 516,09, **+$5.400** de facturación de
+noviembre. Saldos: Pizza Chica −13 → −3, Pizza Grande 0 → −10.
+
+**Lo reutilizable, y es contraintuitivo: cambiarle el producto a una LÍNEA DE
+VENTA no mueve ni un gramo de masa.** El consumo de masa lo escribe
+`producir_producto` desde el registro de PRODUCCIÓN; la entrega solo descuenta
+producto terminado del congelador. O sea que "ajustar la producción acorde"
+—que es lo que uno pide cuando descubre esto— **no se consigue editando los
+pedidos**: hay que registrar la producción que falta, que es otra operación con
+otro riesgo. Aquí además las pizzas nunca se registraron como producidas, así
+que nunca descontaron masa y seguir sin descontarla es el estado correcto.
+
+**El −10 de la grande es la respuesta, no un error**: se vendieron 10 pizzas
+grandes que nadie registró haber horneado. Y el −13 previo de la chica viene de
+lo mismo: desde el 01/11 hay **una sola** producción de pizza terminada (15 u el
+16/11) contra **tres lotes de masa** amasados (15, 20 y 27/11). Produccion sin
+registrar, el mismo agujero que este archivo ya anota para el pan.
+
+**Por qué no se usó revertir → editar → reaplicar**, que es el camino sancionado
+para editar un pedido entregado: revertir un pedido lo revierte ENTERO, y los
+pedidos 30 y 33 llevan además Barra Blanca, Pan Lomo, Medialunas, Ensaimadas,
+Palmerita y Pan 500g Integral, **los seis con conteo físico del 06/12**. Habría
+reactivado lotes que ese conteo ya barrió — el incidente del 13/10. Se tocó **un
+solo movimiento por pedido**, con el retag `:rev` + compensación de
+`corregir_manteca_laminado_hojaldre.py`.
+
+**Pero aquí los lotes SÍ se tocan, y es la diferencia con aquel caso.** La
+decisión lotes-vs-solo-ledger es **por producto y medida, no una regla fija**:
+Pizza Chica no tiene ningún conteo manual posterior a las entregas (el último es
+del 12/11) y Pizza Grande no se contó nunca, así que ningún conteo absorbió esa
+salida y devolverla a sus lotes es exacto. Usar `NOTA_SIN_LOTES` aquí habría
+dejado la estantería mintiendo. El script verifica esa condición antes de
+escribir y aborta si falla.
+
+El script snapshotea `stock_congelado` entera a `snapshot_pizzas_salvador_market.json`
+y hace rollback si algún saldo no coincide con lo predicho. La comprobación
+independiente contra el snapshot confirmó que se tocaron **5 lotes y 2
+productos**, ninguno más.
 
 ### Editar lo que lleva un pedido PENDIENTE, y el remito imprimible (2026-12-05)
 
