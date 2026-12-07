@@ -1092,6 +1092,65 @@ Felipe pasó la fórmula en porcentajes de panadero sobre 1 kg de harina — agu
 - **Trampa al leer `/competencia`: los dos precios de la 49 son por kilo de MASA** (BRUTO 1.800, Granadino 4.000) y el nuestro es por kilo de **pan horneado**, así que la tabla los muestra lado a lado sin ser la misma base. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
 - **Está `disponible=False`, o sea escondido del portal** — Felipe lo pidió el 01/12, "todavía no lo tenemos". Escondido y no borrado: receta, congelado y catálogo quedan montados y se enciende con el toggle el día que lo horneen. Hasta entonces no puede entrar en un pedido, así que su stock tampoco se va a ir a negativo.
 
+### Pan Brioche: está la masa y NO está el terminado, a propósito (2026-12-07)
+
+`scripts/cargar_receta_pan_brioche.py` creó la **receta 54 "Masa de Pan
+Brioche"** (subreceta, `porciones_por_lote=1`, categoría Panes) con las 8
+líneas de la tabla que pasó Felipe. El lote son **8,32 kg de masa y
+$35.560,33**. No hay producto terminado, ni congelado, ni catálogo.
+
+**Eso no está a medias por descuido: el rinde no está decidido.** Ema Falanga
+el mismo día: *"Lo vamos a dividir en kilo o en bollitos de 120 / 100 gr
+seguro. Hay que ver si lo vamos a poder vender."* El rinde ES el costo por
+unidad, así que darle igual una receta terminada con `porciones_por_lote=1`
+dejaría Escandallos diciendo "un Pan Brioche cuesta 35.560", que es el precio
+del LOTE. Mismo criterio y mismo motivo por el que la 49 se quedó sin línea
+desde noviembre hasta que se supo el rinde.
+
+**Este es el producto más caro de la casa por kilo de masa, con diferencia**,
+y es el dato que contesta la pregunta de Ema:
+
+| Masa | $/kg de masa |
+|---|---:|
+| Masa Pan Blanco | ≤507 |
+| Masa de Pan Francés | 627 |
+| Masa de Croissant | 1.644 |
+| Masa de Medialuna | 2.063 |
+| **Masa de Pan Brioche** | **4.274** |
+
+(El peso de Masa Pan Blanco no cuenta su línea de Masa Madre, así que su
+número real es algo más bajo y la distancia aún mayor.) La causa es una sola:
+**la manteca es el 67% del costo** — 1,6 kg sobre 4 kg de harina, el 40%, que
+es lo normal en un brioche pero no tiene nada que ver con un pan.
+
+De ahí sale que **por bollito se vende y por kilo no**:
+
+| Rinde | u/lote | Costo/u | PVP ×3 |
+|---|---:|---:|---:|
+| Bollito 120 g crudo | 69 | 515,37 | **1.550** |
+| Bollito 100 g crudo | 83 | 428,44 | **1.290** |
+| Por kilo horneado (10% pérdida) | 7,49 kg | 4.748,98 | **14.250/kg** |
+
+1.550 es exactamente lo que ya cuesta el Croissant y el Pan NY, y 1.290 cae
+entre Medialuna (1.110) y Croissant. En cambio 14.250/kg es **9× el Pan Blanco
+1kg** (1.590) y 6× el Pan Suizo: por kilo compite contra el pan y pierde,
+porque no es pan.
+
+Dos cosas sin medir cuando se cierre el rinde:
+- **La pérdida en horno.** Nadie pesó una hornada; el 10% de la tabla es el
+  mismo provisional que el Pan Francés. Solo afecta a la opción por kilo — el
+  bollito se pesa crudo, así que su costo no depende de esto.
+- **Los 120/100 g se asumieron CRUDOS**, que es como se bolea. Si eran el peso
+  horneado, son 62 y 74 bollitos por lote y el PVP sube a 1.720 y 1.440.
+
+La levadura va al **1% sobre harina**, bajo para una masa tan enriquecida (el
+croissant va al 2,5%) y clavado al de Masa de Pan Francés. Es lo que decía la
+tabla y se cargó así, anotado en `notas` y no corregido.
+
+**Toda la manteca va en la masa**, que es correcto para un brioche amasado. Si
+algún día resulta que se lamina, parte sería manteca de empaste y va al bastón
+— el fallo que arrastraron Croissant, Medialuna y Hojaldre.
+
 ### La Pizza se partió en dos tamaños (2026-12-01)
 
 Las pizzas que van a Salvador Market desde el 29/11 son de **500 g**, no de
