@@ -741,3 +741,52 @@ class TokenAccesoCliente(Base):
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
 
     cliente: Mapped["ClienteB2B"] = relationship()
+
+
+class Comprobante(Base):
+    """El numero que lleva un papel impreso. UNA lista para los dos canales.
+
+    Hasta el 2026-12-06 el numero se derivaba del id del registro con una
+    letra de canal delante (`B-0042` / `P-0042`). Hacia falta esa letra porque
+    `EntregaB2B` y `PedidoCliente` tienen secuencias de id INDEPENDIENTES que
+    se solapan: al medirlo habia 16 ids presentes en las dos tablas. Felipe
+    pidio quitar la letra ("pronto se hara todo en portal") y, con los numeros
+    chocando de verdad, la unica forma de quitarla sin que dos papeles
+    firmados se llamen igual es que el numero deje de derivarse del id y pase
+    a salir de una lista propia. Esta.
+
+    **Una fila = un numero entregado**, apuntando al registro que lo gasto.
+    No hay FK: la fila apunta a una de DOS tablas segun `tipo`, que es
+    justamente lo que una FK no sabe expresar. El efecto secundario es el
+    correcto: borrar un pedido no borra su numero, y un numero entregado no
+    se reutiliza nunca.
+
+    El numero se pide la primera vez que se imprime un papel de ese registro,
+    no al crearlo: un pedido que nunca se imprime no gasta numero. Y el remito
+    y la factura del mismo registro comparten fila, que es lo que hace que
+    lleven el mismo numero por construccion (Felipe lo pidio asi el 05/12).
+
+    **No es una numeracion fiscal todavia.** Le falta el punto de venta y el
+    CAE de ARCA, y esta lista mezcla remitos con facturas, que ARCA quiere en
+    series separadas. Pero la pieza estructural que faltaba era esta tabla:
+    el dia de WSFEv1 se le agregan columnas, no se rehace el modelo.
+    """
+
+    __tablename__ = "comprobantes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    numero: Mapped[int] = mapped_column()
+    tipo: Mapped[str] = mapped_column(sa.String(10))  # "b2b" | "portal"
+    registro_id: Mapped[int] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        # Lo que hace imposible que dos papeles distintos salgan con el mismo
+        # numero, incluso si dos personas imprimen a la vez: el segundo
+        # INSERT rebota y `numero_base` lo reintenta con el siguiente.
+        UniqueConstraint("numero", name="uq_comprobante_numero"),
+        # Y un registro tiene UN numero, se imprima una vez o veinte, y lo
+        # comparten el remito y la factura. Sin esto, reimprimir gastaria un
+        # numero nuevo y el papel que el cliente firmo no se encontraria.
+        UniqueConstraint("tipo", "registro_id", name="uq_comprobante_registro"),
+    )

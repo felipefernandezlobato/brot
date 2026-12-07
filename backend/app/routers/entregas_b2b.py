@@ -404,13 +404,17 @@ def get_remito(
     it costs. Leaving money off it is a decision (Felipe, 2026-12-05), not an
     oversight, so don't "complete" this payload with importes later.
 
-    The number carries a channel prefix because `EntregaB2B` and
-    `PedidoCliente` have separate id sequences that overlap: without it two
-    different signed papers could both be "Nº 0042". It lives in
-    `services/comprobantes.py` because the factura must carry the SAME number
-    -- see that module's docstring.
+    The number comes out of the shared `Comprobante` list, not from the
+    record's id -- `EntregaB2B` and `PedidoCliente` have separate id sequences
+    that overlap, so a derived number would put two different signed papers at
+    "Nº 0042". It lives in `services/comprobantes.py` because the factura must
+    carry the SAME number; see that module's docstring.
     """
     registro, cliente = cargar_registro(db, tipo, registro_id)
+    # Primero el numero: reservarlo hace commit, y un commit expira los
+    # objetos ya cargados. Pedirlo aqui y no dentro del dict de abajo deja
+    # esa recarga en un sitio y no repartida por el payload.
+    numero = numero_comprobante(db, tipo, registro_id, "remito")
     productos = productos_de_lineas(db, registro.lineas)
 
     lineas = [
@@ -426,7 +430,7 @@ def get_remito(
     ]
 
     return {
-        "numero": numero_comprobante(tipo, registro_id),
+        "numero": numero,
         "tipo": tipo,
         "cliente_nombre": cliente.nombre if cliente else "",
         "fecha_entrega": str(registro.fecha_entrega),
@@ -461,10 +465,10 @@ def get_factura(
     pinning it. Don't "uniform" the two.
 
     **This is NOT a fiscal invoice.** No CAE from ARCA, no punto de venta, and
-    the number is the remito's rather than an AFIP sequence. The printed sheet
-    says so at the foot (Felipe, 2026-12-05). Making it fiscal means WSFEv1
-    and a comprobantes table; see `numero_comprobante`'s docstring for the
-    exit path.
+    the number shares one list with the remitos rather than being its own AFIP
+    series. The printed sheet says so at the foot (Felipe, 2026-12-05). Making
+    it fiscal means WSFEv1 plus columns on the `Comprobante` table that now
+    exists -- see that model for what is already in place and what is missing.
     """
     return construir_factura(db, tipo, registro_id)
 

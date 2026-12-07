@@ -149,6 +149,10 @@ export default function RemitoPage() {
       url={`/api/entregas-b2b/remito/${params.tipo}/${params.id}`}
       mensajeError="No se pudo cargar el remito"
       titulo={(r) => `Remito ${r.numero} · ${r.cliente_nombre}`}
+      // El numero va DELANTE para que al ordenar la carpeta por nombre el
+      // remito y la factura del mismo pedido queden pegados ("0001F" junto a
+      // "0001R"), que es como Felipe los va a buscar.
+      nombreArchivo={(r) => `${r.numero} - Remito - ${r.cliente_nombre}`}
     >
       {/* Dos hojas y no dos mitades de una: una vuelve firmada al obrador. */}
       {(remito) => (

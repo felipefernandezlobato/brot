@@ -135,16 +135,23 @@ def test_el_numero_de_la_factura_es_el_del_remito(client, db):
     pedido = _pedido_portal(db, cliente, productos)
     assert entrega.id == pedido.id, "el test necesita ids solapados para valer"
 
+    # Los dos papeles de un registro comparten el numero y solo cambia la
+    # letra del final: "0001F" y "0001R". Felipe la quiso detras y no delante
+    # para que, ordenados por nombre de archivo, salgan en pareja.
     for tipo, rid in (("b2b", entrega.id), ("portal", pedido.id)):
         factura = _get(client, token, f"/api/entregas-b2b/factura/{tipo}/{rid}").json()
         remito = _get(client, token, f"/api/entregas-b2b/remito/{tipo}/{rid}").json()
-        assert factura["comprobante"]["numero"] == remito["numero"]
+        numero_f = factura["comprobante"]["numero"]
+        assert numero_f.endswith("F") and remito["numero"].endswith("R")
+        assert numero_f[:-1] == remito["numero"][:-1]
 
-    # Y los dos canales siguen sin poder colisionar.
+    # Y los dos canales siguen sin poder colisionar, ahora porque cada uno
+    # saco su numero de la lista unica en vez de derivarlo de un id que
+    # comparten.
     b2b = _get(client, token, f"/api/entregas-b2b/factura/b2b/{entrega.id}").json()
     portal = _get(client, token, f"/api/entregas-b2b/factura/portal/{pedido.id}").json()
-    assert b2b["comprobante"]["numero"] == "B-0001"
-    assert portal["comprobante"]["numero"] == "P-0001"
+    assert b2b["comprobante"]["numero"] == "0001F"
+    assert portal["comprobante"]["numero"] == "0002F"
 
 
 def test_tipo_inventado_y_registro_inexistente_dan_404(client, db):
@@ -383,7 +390,8 @@ def test_el_remito_sigue_usando_el_apodo(client, db):
     factura = _get(client, token, f"/api/entregas-b2b/factura/b2b/{e.id}").json()
     assert remito["cliente_nombre"] == "Creme"
     assert factura["receptor"]["nombre"] == "Creme Heladeria SRL"
-    assert remito["numero"] == factura["comprobante"]["numero"]
+    # Mismo numero, distinta letra de papel: "0001R" y "0001F".
+    assert remito["numero"][:-1] == factura["comprobante"]["numero"][:-1]
 
 
 # ─── Proforma ────────────────────────────────────────────────────────────────
@@ -416,3 +424,24 @@ def test_la_fecha_de_emision_es_la_de_entrega_y_no_hoy(client, db):
     c = _get(client, token, f"/api/entregas-b2b/factura/b2b/{entrega.id}").json()["comprobante"]
     assert c["fecha_emision"] == c["fecha_entrega"] == str(MANANA)
     assert c["fecha_emision"] != str(date.today())
+
+
+def test_el_pie_apunta_al_remito_y_no_a_la_propia_factura(client, db):
+    """El pie dice de que entrega es esta factura, y eso es el REMITO.
+
+    Con la letra al final, usar su propio numero deja el pie apuntandose a si
+    mismo ("detalle comercial de la entrega N° 0001F"). `numero_remito` viene
+    del backend en vez de derivarse quitandole la F en el navegador, que es
+    como se acaban teniendo dos definiciones del numero.
+    """
+    token = _login(client, db)
+    productos = _catalogo(db, ("Medialunas", 1110.0, 21.0))
+    entrega = _entrega_b2b(db, _cliente(db), productos)
+
+    comp = _get(
+        client, token, f"/api/entregas-b2b/factura/b2b/{entrega.id}"
+    ).json()["comprobante"]
+    remito = _get(client, token, f"/api/entregas-b2b/remito/b2b/{entrega.id}").json()
+
+    assert comp["numero_remito"] == remito["numero"]
+    assert comp["numero_remito"] != comp["numero"]

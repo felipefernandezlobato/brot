@@ -44,6 +44,8 @@ interface BucketIva {
 interface Factura {
   comprobante: {
     numero: string;
+    /** El del remito del mismo pedido: mismos digitos, R en vez de F. */
+    numero_remito: string;
     tipo: string;
     registro_id: number;
     etiqueta: string;
@@ -333,7 +335,7 @@ function Hoja({ f }: { f: Factura }) {
         <p className="text-[7.5pt] leading-[1.4] text-warm-gray">
           Documento no fiscal. No válido como factura electrónica: no posee CAE
           de ARCA ni numeración de punto de venta. Emitido como detalle
-          comercial de la entrega N° {f.comprobante.numero}.
+          comercial de la entrega del remito N° {f.comprobante.numero_remito}.
         </p>
       </footer>
     </section>
@@ -350,6 +352,11 @@ export default function FacturaPage() {
       // "Factura" o "Proforma": lo decide el backend segun si ya se entrego.
       titulo={(f) =>
         `${f.comprobante.etiqueta} ${f.comprobante.numero} · ${f.receptor.nombre}`
+      }
+      // Mismo orden que el remito: numero primero, para que los dos papeles
+      // del mismo pedido queden juntos en la carpeta.
+      nombreArchivo={(f) =>
+        `${f.comprobante.numero} - ${f.comprobante.etiqueta} - ${f.receptor.nombre}`
       }
     >
       {(factura) => <Hoja f={factura} />}

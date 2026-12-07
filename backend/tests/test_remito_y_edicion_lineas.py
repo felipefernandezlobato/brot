@@ -6,9 +6,10 @@ Lo que estos tests fijan, y por que cada cosa importa:
   2026-12-05): el papel viaja con la mercaderia y vuelve firmado, el cliente
   controla lo que le llega y la plata va por otro lado. Sin un test, "completar"
   el payload con precios parece una mejora.
-- El numero del remito lleva prefijo de canal. `EntregaB2B` y `PedidoCliente`
-  tienen secuencias de id independientes que se solapan, asi que sin prefijo
-  dos papeles firmados distintos podrian llamarse los dos "Nº 0042".
+- El numero del remito sale de la lista unica de `Comprobante`, no del id del
+  registro. `EntregaB2B` y `PedidoCliente` tienen secuencias de id
+  independientes que se solapan, asi que derivarlo del id pondria a dos
+  papeles firmados distintos en el mismo "Nº 0042".
 - Editar un pedido del portal conserva el recargo express y el precio con el
   que el cliente compro, y rehace los dos importes guardados.
 - Un pedido ya entregado no se edita por esta via: tiene movimientos de stock
@@ -125,7 +126,12 @@ def test_remito_no_expone_ningun_importe(client, db):
 
 
 def test_remito_numero_distingue_los_dos_canales(client, db):
-    """Dos registros con el MISMO id dan numeros de remito distintos."""
+    """Dos registros con el MISMO id dan numeros de remito distintos.
+
+    Este es el caso que obligaba a la letra de canal y el que obliga ahora a
+    la tabla: los ids se solapan de verdad (16 pares en produccion al medirlo
+    el 2026-12-06), asi que un numero derivado del id duplicaria el papel.
+    """
     token = _login(client, db)
     productos = _catalogo(db, ("Medialunas", 1110.0))
     cliente = _cliente(db)
@@ -137,9 +143,61 @@ def test_remito_numero_distingue_los_dos_canales(client, db):
     b2b = client.get(f"/api/entregas-b2b/remito/b2b/{entrega.id}", headers=cab).json()
     portal = client.get(f"/api/entregas-b2b/remito/portal/{pedido.id}", headers=cab).json()
 
-    assert b2b["numero"] == "B-0001"
-    assert portal["numero"] == "P-0001"
+    # Reparte por orden de impresion, no por id: el primero que se pide es el
+    # 0001 aunque los dos registros se llamen igual por dentro.
+    assert b2b["numero"] == "0001R"
+    assert portal["numero"] == "0002R"
     assert b2b["numero"] != portal["numero"]
+
+
+def test_el_numero_no_se_mueve_al_reimprimir(client, db):
+    """Un registro gasta UN numero, lo pidan una vez o tres.
+
+    Es lo que hace que el papel que el cliente firmo se pueda volver a
+    encontrar. Si cada impresion sacara numero nuevo, el duplicado que vuelve
+    firmado dejaria de coincidir con nada.
+    """
+    token = _login(client, db)
+    cab = {"Authorization": f"Bearer {token}"}
+    productos = _catalogo(db, ("Medialunas", 1110.0))
+    entrega = _entrega_b2b(db, _cliente(db), productos)
+
+    url = f"/api/entregas-b2b/remito/b2b/{entrega.id}"
+    numeros = {client.get(url, headers=cab).json()["numero"] for _ in range(3)}
+    assert numeros == {"0001R"}
+
+
+def test_un_pedido_borrado_no_devuelve_su_numero_a_la_lista(client, db):
+    """Un numero entregado no se reutiliza nunca.
+
+    La fila de `Comprobante` no tiene FK al registro justamente para esto: si
+    se borra el pedido, el hueco en la lista queda y el siguiente papel sigue
+    adelante. Reutilizarlo pondria dos documentos distintos en el mismo
+    numero, uno de ellos ya impreso.
+
+    Las dos entregas se crean ANTES de borrar nada: SQLite reaprovecha el
+    rowid mas alto en cuanto se borra la ultima fila, asi que creando la
+    segunda despues heredaria el id -- y con el id, el numero -- de la que
+    acaba de borrarse. Postgres no reutiliza los de una secuencia, o sea que
+    seria un artefacto del motor de los tests enmascarando lo que se mide.
+    """
+    token = _login(client, db)
+    cab = {"Authorization": f"Bearer {token}"}
+    productos = _catalogo(db, ("Medialunas", 1110.0))
+    cliente = _cliente(db)
+    primera = _entrega_b2b(db, cliente, productos)
+    segunda = _entrega_b2b(db, cliente, productos)
+    assert primera.id != segunda.id
+
+    assert client.get(
+        f"/api/entregas-b2b/remito/b2b/{primera.id}", headers=cab
+    ).json()["numero"] == "0001R"
+
+    assert client.delete(f"/api/entregas-b2b/{primera.id}", headers=cab).status_code == 200
+
+    assert client.get(
+        f"/api/entregas-b2b/remito/b2b/{segunda.id}", headers=cab
+    ).json()["numero"] == "0002R"
 
 
 def test_remito_de_un_tipo_inventado_da_404(client, db):

@@ -10,38 +10,110 @@ Lo que si comparten los dos papeles es a quien se le emite, que lleva dentro y
 —sobre todo— **con que numero**. Hasta el 2026-12-05 el numero estaba escrito
 inline dentro de `get_remito`; en cuanto aparecio la factura, "el numero de la
 factura tiene que ser el del remito" (Felipe) dejo de ser una coincidencia que
-mantener a mano y paso a ser una sola definicion. Si se copiara el f-string, el
-dia que cambie el prefijo habria dos papeles del mismo pedido con numeracion
-distinta, y uno de ellos ya estaria firmado.
+mantener a mano y paso a ser una sola definicion.
 """
 
 from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import ClienteB2B, EntregaB2B, PedidoCliente, ProductoCatalogo
+from app.models import ClienteB2B, Comprobante, EntregaB2B, PedidoCliente, ProductoCatalogo
 
 # Los dos canales de venta. Se llaman asi en la URL de los dos papeles.
 TIPOS: tuple[str, ...] = ("b2b", "portal")
 
-# `EntregaB2B` y `PedidoCliente` tienen secuencias de id INDEPENDIENTES que se
-# solapan: sin prefijo, dos comprobantes distintos podrian llamarse los dos
-# "Nº 0042". Hay un test que crea el caso a proposito.
-PREFIJOS: dict[str, str] = {"b2b": "B", "portal": "P"}
+# La letra NO distingue el canal, distingue el PAPEL. Felipe la queria asi,
+# detras del numero y no delante: "0001F y 0001R, asi siempre salen en pareja"
+# -- ordenados por nombre de archivo, los dos papeles del mismo pedido quedan
+# juntos, que es como los va a buscar.
+SUFIJOS: dict[str, str] = {"remito": "R", "factura": "F"}
+
+# Cuantas veces reintentar si otra impresion simultanea se lleva el numero que
+# acabamos de calcular. Dos personas imprimiendo a la vez en una panaderia de
+# un local es ya improbable; tres a la vez, con el reintento fallando las dos
+# veces, no pasa.
+INTENTOS = 5
 
 
-def numero_comprobante(tipo: str, registro_id: int) -> str:
-    """LA definicion del numero. "B-0042".
+def _fila(db: Session, tipo: str, registro_id: int) -> Comprobante | None:
+    return (
+        db.query(Comprobante)
+        .filter(Comprobante.tipo == tipo, Comprobante.registro_id == registro_id)
+        .first()
+    )
+
+
+def numero_base(db: Session, tipo: str, registro_id: int) -> int:
+    """El numero de este registro en la lista unica, pidiendolo si no tiene.
+
+    **Lo busca y, si no existe, lo crea.** Un registro gasta numero la primera
+    vez que se imprime un papel suyo, y conserva ese mismo numero para
+    siempre: reimprimir el remito, o sacar despues la factura, devuelve el que
+    ya tenia. Eso es lo que hace que los dos papeles coincidan por
+    construccion, que es lo que pidio Felipe.
+
+    Un GET que escribe no es bonito, pero es exactamente lo que es: reservar
+    el numero en el momento de emitir el papel. La alternativa -- darle numero
+    a cada pedido al crearlo -- gasta numeros en los pedidos que nunca se
+    imprimen y obliga a tocar las cuatro puertas que crean entregas y pedidos,
+    incluidos los scripts.
+
+    `max(numero) + 1` y no una secuencia de la base porque la suite corre
+    sobre SQLite. La carrera que eso abre la cierra el indice unico de
+    `numero`: si alguien se lleva el numero entre el SELECT y el INSERT, el
+    INSERT rebota y se vuelve a intentar. El SAVEPOINT (`begin_nested`) esta
+    para que ese rebote no deje la transaccion entera inservible.
+
+    **OJO: el `commit()` expira los objetos de la sesion** (`expire_on_commit`
+    viene en True). Todo lo que se haya cargado antes y se lea despues se
+    recarga solo -- correcto, pero son consultas de mas y no se ve. Por eso
+    los dos llamadores piden el numero ANTES de armar el resto del payload, y
+    no en medio del dict. Si esta funcion se usa en un sitio nuevo, misma
+    regla.
+    """
+    existente = _fila(db, tipo, registro_id)
+    if existente:
+        return existente.numero
+
+    for _ in range(INTENTOS):
+        siguiente = (db.query(func.max(Comprobante.numero)).scalar() or 0) + 1
+        try:
+            with db.begin_nested():
+                db.add(
+                    Comprobante(numero=siguiente, tipo=tipo, registro_id=registro_id)
+                )
+            db.commit()
+            return siguiente
+        except IntegrityError:
+            # O alguien se llevo el numero, o alguien le dio uno a ESTE mismo
+            # registro mientras tanto. En el segundo caso el suyo es tan bueno
+            # como el nuestro y nos quedamos con el.
+            otro = _fila(db, tipo, registro_id)
+            if otro:
+                return otro.numero
+
+    raise HTTPException(
+        status_code=503,
+        detail="No se pudo reservar el numero del comprobante. Proba de nuevo.",
+    )
+
+
+def numero_comprobante(db: Session, tipo: str, registro_id: int, papel: str) -> str:
+    """LA definicion del numero impreso. "0042R" / "0042F".
 
     El remito y la factura de un mismo registro llevan el MISMO numero a
-    proposito: son el mismo hecho comercial en dos papeles distintos.
+    proposito: son el mismo hecho comercial en dos papeles distintos. Lo unico
+    que los diferencia es la letra del final.
 
-    No es un numero fiscal. No hay tabla de comprobantes, ni punto de venta, ni
-    correlatividad propia: se deriva del id del registro, asi que un pedido
-    borrado deja su numero sin usar. Si algun dia esto tiene que ser una
-    factura electronica de verdad, el cambio es que esta funcion lea de una
-    tabla; nada mas deberia moverse.
+    Hasta el 2026-12-06 esto devolvia `B-0042` / `P-0042`, derivado del id del
+    registro, y la letra era el CANAL. Hacia falta porque `EntregaB2B` y
+    `PedidoCliente` tienen secuencias de id independientes que se solapan (16
+    ids en las dos tablas, medido en produccion). Felipe pidio quitarla, asi
+    que el numero ya no sale del id: sale de la tabla `Comprobante`, que es
+    una sola lista para los dos canales. Ver ese modelo.
     """
-    return f"{PREFIJOS[tipo]}-{registro_id:04d}"
+    return f"{numero_base(db, tipo, registro_id):04d}{SUFIJOS[papel]}"
 
 
 def cargar_registro(

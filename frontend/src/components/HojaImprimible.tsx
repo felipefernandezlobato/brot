@@ -27,15 +27,29 @@ interface Props<T> {
   url: string;
   /** Lo que se lee en la barra de pantalla una vez cargado. */
   titulo: (dato: T) => ReactNode;
+  /** Con que nombre se guarda el PDF. Ver el efecto de `document.title`. */
+  nombreArchivo: (dato: T) => string;
   /** Que decir si la carga falla. */
   mensajeError: string;
   /** Las hojas. Una para la factura, dos para el remito. */
   children: (dato: T) => ReactNode;
 }
 
+/** Lo que un nombre de archivo no puede llevar.
+ *
+ * El nombre sale del nombre del cliente, que lo tipea una persona. Si se cuela
+ * una barra, el navegador la limpia a su manera y el PDF acaba llamandose algo
+ * distinto de lo que dice la pantalla. Se reemplazan por un guion aqui, una
+ * vez, en vez de confiar en que las dos paginas se acuerden.
+ */
+function limpiarNombre(nombre: string): string {
+  return nombre.replace(/[\\/:*?"<>|]/g, "-").trim();
+}
+
 export default function HojaImprimible<T>({
   url,
   titulo,
+  nombreArchivo,
   mensajeError,
   children,
 }: Props<T>) {
@@ -47,6 +61,30 @@ export default function HojaImprimible<T>({
       .then(setDato)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : mensajeError));
   }, [url, mensajeError]);
+
+  // El nombre con el que se guarda el PDF ES el titulo de la pestana: el
+  // dialogo de "Guardar como PDF" no deja elegirlo por codigo, toma
+  // `document.title` y le pega la extension. Sin esto los papeles salian
+  // todos como "BROT — La Panaderia.pdf", que es el titulo del sitio, y en la
+  // carpeta de descargas se pisaban entre ellos.
+  //
+  // Va ANTES del efecto que imprime y no dentro: los efectos corren en orden
+  // de declaracion, asi que cuando se abre el dialogo el titulo ya esta
+  // puesto. Se restaura al salir porque esta pestana puede no cerrarse.
+  //
+  // La dependencia es el STRING y no la funcion: las dos paginas la pasan
+  // inline, o sea una funcion nueva en cada render, y con ella en el array
+  // el efecto se desmontaria y volveria a montarse constantemente -- justo
+  // mientras el dialogo de impresion lee el titulo.
+  const tituloPdf = dato ? limpiarNombre(nombreArchivo(dato)) : null;
+  useEffect(() => {
+    if (!tituloPdf) return;
+    const anterior = document.title;
+    document.title = tituloPdf;
+    return () => {
+      document.title = anterior;
+    };
+  }, [tituloPdf]);
 
   // Abre el dialogo de impresion solo, en cuanto la hoja esta dibujada: desde
   // ahi se elige impresora o "Guardar como PDF", que son las dos salidas que

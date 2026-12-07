@@ -68,6 +68,9 @@ def _legal(cliente, campo_legal: str, campo_interno: str) -> str:
 
 def construir_factura(db: Session, tipo: str, registro_id: int) -> dict:
     registro, cliente = cargar_registro(db, tipo, registro_id)
+    # Antes que nada: reservar el numero hace commit, y un commit expira los
+    # objetos ya cargados. Mismo orden que en `get_remito`, por lo mismo.
+    numero = numero_comprobante(db, tipo, registro_id, "factura")
     productos = productos_de_lineas(db, registro.lineas)
     es_b2b = isinstance(registro, EntregaB2B)
 
@@ -99,8 +102,17 @@ def construir_factura(db: Session, tipo: str, registro_id: int) -> dict:
     return {
         "comprobante": {
             # El MISMO numero que el remito del mismo registro, por
-            # construccion y no por coincidencia. Ver services/comprobantes.py.
-            "numero": numero_comprobante(tipo, registro_id),
+            # construccion y no por coincidencia: los dos salen de la misma
+            # fila de `Comprobante` y solo cambia la letra del final (F / R).
+            # Ver services/comprobantes.py.
+            "numero": numero,
+            # El numero del OTRO papel del mismo hecho. Lo usa el pie para
+            # decir a que entrega corresponde esta factura: con la letra al
+            # final, "de la entrega N° 0001F" se apuntaria a si misma. Se
+            # pide al servicio en vez de derivarlo quitandole la F en el
+            # navegador, que es como se acaban teniendo dos definiciones del
+            # numero.
+            "numero_remito": numero_comprobante(db, tipo, registro_id, "remito"),
             "tipo": tipo,
             "registro_id": registro_id,
             # Un pedido que todavia no salio se emite igual, rotulado PROFORMA

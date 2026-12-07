@@ -1177,9 +1177,9 @@ primero es cortesía, lo segundo es la protección.
   test que falla si alguien le mete importes. Tampoco lleva dirección, teléfono
   ni CUIT — se preguntó y la respuesta fue "solo el logo, es un remito".
 - **Dos páginas A4 enteras**, ORIGINAL y DUPLICADO, no dos mitades de una hoja.
-- **El número lleva prefijo de canal** (`B-0042` / `P-0042`) porque `EntregaB2B`
-  y `PedidoCliente` tienen secuencias de id que se solapan: sin él, dos papeles
-  firmados distintos podrían llamarse los dos "Nº 0042".
+- **El número sale de la lista única de `Comprobante`**, no del id del registro
+  — ver "Una sola lista de números" más abajo. Hasta el 2026-12-06 llevaba
+  prefijo de canal (`B-0042` / `P-0042`) y se derivaba del id.
 - `AppShell` tiene una **tercera rama** para `/entregas/remito`: sin barra
   lateral ni nav inferior (lo que se ve es lo que sale por la impresora) pero
   **sí con `AuthGuard`**, porque pide datos a un endpoint autenticado.
@@ -1210,7 +1210,8 @@ Botón **Factura** en la barra de cada pedido de `/entregas`, al lado de Remito,
 `window.print()`, de ahí sale impresora o PDF), pero con importes, para
 mandársela al cliente.
 
-**El número es LITERALMENTE el del remito** (`B-0042` / `P-0042`), que es lo que
+**El número es LITERALMENTE el del remito** (hoy `0042F` contra `0042R`; hasta
+el 2026-12-06 era el mismo string, `B-0042`), que es lo que
 pidió Felipe. Estaba escrito inline dentro de `get_remito`; ahora
 `services/comprobantes.py::numero_comprobante()` es la única definición y la
 importan los dos. Ese módulo recoge además `cargar_registro()` y
@@ -1286,10 +1287,10 @@ acaben siendo el mismo estado con tres caras.
 
 **Un pedido sin entregar se emite igual, rotulado PROFORMA** (Felipe): a veces
 la factura viaja con la mercadería. **Y NO ES UNA FACTURA FISCAL** — sin CAE de
-ARCA, sin punto de venta, y con la numeración del remito, que es justo lo
-contrario de lo que exige AFIP. La hoja lo dice al pie en letra chica. La salida
-hacia una factura de verdad es WSFEv1 + tabla de comprobantes; entonces
-`numero_comprobante()` leería de esa tabla y nada más debería moverse.
+ARCA, sin punto de venta, y compartiendo una sola serie con los remitos cuando
+AFIP las quiere separadas. La hoja lo dice al pie en letra chica. La salida
+hacia una factura de verdad es WSFEv1 + columnas sobre la tabla `Comprobante`,
+que desde el 2026-12-06 ya existe (ver la sección siguiente).
 
 **La hoja usa el logo SECUNDARIO (sin el pan) y el remito el principal.** No es
 inconsistencia: el manual lo autoriza justo para esto (§3.1, "cuando el espacio
@@ -1316,6 +1317,62 @@ congele en la línea, como ya se congelan el precio, el costo y el recargo. Hace
 falta el día que ARCA mueva una tasa o que se reclasifique un producto — sin
 snapshot, reimprimir una factura vieja da un documento distinto del que el
 cliente tiene en la mano.
+
+### Una sola lista de números para remitos y facturas (2026-12-06)
+
+El número de un papel ya **no se deriva del id de su registro**. Sale de la
+tabla `Comprobante`: una fila por número entregado, una sola lista para los
+dos canales. `services/comprobantes.py::numero_base()` lo pide y
+`numero_comprobante()` le pega la letra del papel.
+
+Antes era `B-0042` / `P-0042`, con la letra delante marcando el CANAL.
+Felipe pidió quitarla (*"pronto se hará todo en portal así que nos da igual"*)
+y **medido antes de tocar, eso no se podía hacer tal cual**: `EntregaB2B` y
+`PedidoCliente` tienen secuencias de id independientes y había **16 ids
+presentes en las dos tablas** (26-37 y 41-44, sobre 61 entregas y 34 pedidos).
+Sin la letra, la entrega 26 y el pedido 26 habrían dado los dos `0026`, y como
+el número es además el nombre del PDF, al descargarlos uno pisaba al otro. La
+única forma de quitar la letra es que el número deje de salir del id.
+
+**Ahora la letra marca el PAPEL y va detrás**: `0042R` el remito, `0042F` la
+factura del mismo pedido. Felipe la quiso ahí (*"0001F y 0001R así siempre
+salen en pareja"*) porque **el número es el nombre del archivo** y así los dos
+papeles de un pedido quedan pegados al ordenar la carpeta.
+
+**Un número se gasta al IMPRIMIR, no al vender.** `numero_base` busca la fila
+y la crea si no está, así que un pedido que nunca se imprime no gasta número,
+y reimprimir —o sacar después la factura— devuelve el mismo. Eso es lo que
+hace que los dos papeles coincidan por construcción. Sí: es un GET que
+escribe, y es lo que es, reservar el número al emitir.
+
+**No se rellenó nada hacia atrás.** La lista arranca en 0001 con el primer
+papel posterior al deploy. No hay backfill de las 95 entregas y pedidos que ya
+existían porque todavía no se emitió ninguna factura (no hay número que un
+cliente tenga en la mano) y porque una serie que empieza en 0096 por pedidos
+que nadie imprimió es ruido. O sea: **los números de los remitos impresos el
+05/12 cambian**, y Felipe lo pidió así ("cambia los números").
+
+Tres detalles que no son estilo:
+- **`max(numero) + 1` y no una secuencia**, porque la suite corre en SQLite.
+  La ventana entre el SELECT y el INSERT la cierra el índice único: el segundo
+  rebota con `IntegrityError` y se reintenta dentro de un SAVEPOINT
+  (`begin_nested`, para que el rebote no inutilice la transacción). Si la
+  carrera no cede en 5 intentos **da 503 en vez de repetir número** — un 503
+  se reintenta a mano, dos papeles firmados con el mismo número no se
+  arreglan. Hay test de las dos ramas.
+- **La fila no tiene FK al registro**, y no es un olvido: apunta a una de DOS
+  tablas según `tipo`, que es justo lo que una FK no sabe decir. El efecto es
+  el correcto — borrar un pedido deja su número gastado para siempre.
+- **El id de un registro borrado se puede reutilizar en SQLite** (reaprovecha
+  el rowid más alto), y entonces el registro nuevo heredaría el comprobante
+  del viejo. Postgres no recicla los de una secuencia, así que en producción
+  no pasa; el test que toca esto crea las dos entregas antes de borrar nada,
+  o estaría midiendo el motor y no el código.
+
+**Lo que falta para que esto sea fiscal** es punto de venta, CAE de ARCA y
+series separadas por tipo de comprobante (esta lista mezcla remitos con
+facturas). Pero la pieza estructural que faltaba era la tabla: el día de
+WSFEv1 se le agregan columnas, no se rehace el modelo.
 
 ### El cliente carga sus propios datos fiscales (2026-12-06)
 
