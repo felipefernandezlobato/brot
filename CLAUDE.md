@@ -1092,23 +1092,76 @@ Felipe pasó la fórmula en porcentajes de panadero sobre 1 kg de harina — agu
 - **Trampa al leer `/competencia`: los dos precios de la 49 son por kilo de MASA** (BRUTO 1.800, Granadino 4.000) y el nuestro es por kilo de **pan horneado**, así que la tabla los muestra lado a lado sin ser la misma base. Además el bollito de La Granadina es más grande — su menú dice "1kg de pan rinde aproximadamente 24 bollitos", unos 42 g contra nuestros 30.
 - **Está `disponible=False`, o sea escondido del portal** — Felipe lo pidió el 01/12, "todavía no lo tenemos". Escondido y no borrado: receta, congelado y catálogo quedan montados y se enciende con el toggle el día que lo horneen. Hasta entonces no puede entrar en un pedido, así que su stock tampoco se va a ir a negativo.
 
-### Pan Brioche: está la masa y NO está el terminado, a propósito (2026-12-07)
+### Pan Brioche: DOS terminados colgando de una sola masa (2026-12-07)
 
 `scripts/cargar_receta_pan_brioche.py` creó la **receta 54 "Masa de Pan
 Brioche"** (subreceta, `porciones_por_lote=1`, categoría Panes) con las 8
-líneas de la tabla que pasó Felipe. El lote son **8,32 kg de masa y
-$35.560,33**. No hay producto terminado, ni congelado, ni catálogo.
+líneas de la tabla que pasó Felipe: lote de **8,32 kg de masa y $35.560,33**.
+Unas horas después, con el rinde ya decidido, `crear_cadena_pan_brioche.py`
+montó la cadena entera:
 
-**Eso no está a medias por descuido: el rinde no está decidido.** Ema Falanga
-el mismo día: *"Lo vamos a dividir en kilo o en bollitos de 120 / 100 gr
-seguro. Hay que ver si lo vamos a poder vender."* El rinde ES el costo por
-unidad, así que darle igual una receta terminada con `porciones_por_lote=1`
-dejaría Escandallos diciendo "un Pan Brioche cuesta 35.560", que es el precio
-del LOTE. Mismo criterio y mismo motivo por el que la 49 se quedó sin línea
-desde noviembre hasta que se supo el rinde.
+| | Receta | Porciones | Masa c/u | Costo/u | PVP | Congelado | Catálogo |
+|---|---|---:|---:|---:|---:|---|---|
+| Molde | 55 "Pan Brioche Molde" | 9 | 924 g | $3.951,15 | $11.850 | 57 | 32 |
+| Burger | 56 "Pan Brioche Burger" | 75 | 111 g | $474,14 | $1.420 | 58 | 33 |
 
-**Este es el producto más caro de la casa por kilo de masa, con diferencia**,
-y es el dato que contesta la pregunta de Ema:
+Ambos cuelgan del congelado **56 "Masa de Pan Brioche"** (`nivel="masa"`,
+`unidad="u"` = lotes). Los dos nacen **`disponible=False`**, escondidos del
+portal: Ema todavía no sabe si se vende. Se encienden con el toggle de
+`/admin/catalogo`, igual que el Pan Francés.
+
+**Los dos rindes son ALTERNATIVAS del mismo lote, y eso es justo lo que hacía
+falta resolver.** 9 × 924 g y 75 × 111 g son los dos 8,32 kg: de un lote salen
+9 moldes **o** 75 burgers **o** una mezcla. El consumo derivado
+(`cantidad_producida / cantidad_por_padre`) solo acierta cuando el lote entero
+se fue por una rama; un día mixto hay que declararlo. Felipe lo pidió
+explícitamente: *"en la producción tenemos que meter consumición de masa, como
+para los otros productos, porque para una masa podemos sacar varios moldes y
+varias burgers."*
+
+**No hizo falta escribir código para eso.** `admite_consumo_declarado` lo
+habilita para cualquier padre de `nivel` `"semi"` o `"masa"`, así que basta con
+que el congelado de la masa naciera con `nivel="masa"`: el input aparece solo
+en las dos pantallas de producción, rotulado "Masa de Pan Brioche". Este es el
+primer producto de la casa que lo necesita **por su forma** y no para redondear
+decimales.
+
+**Tres cosas que, mal puestas, rompen en silencio** — las tres verificadas por
+el script después de escribir:
+1. **`porciones_por_lote` de cada receta == `cantidad_por_padre` de su
+   congelado** (9 y 9, 75 y 75). Son dos números en dos tablas que tienen que
+   decir lo mismo: el primero divide el COSTO (`costo_por_unidad_congelado`
+   usa la receta propia y nunca mira `cantidad_por_padre`), el segundo divide
+   el STOCK. Si divergen, nada avisa.
+2. **Cada `ProductoCatalogo.receta_id` apunta a la receta de SU terminado**,
+   nunca a la de la masa. Apuntando a la masa hay dos descendientes,
+   `_unico_terminado_descendiente` devuelve `None` y marcar un pedido como
+   entregado da 422 — bloqueando el pedido ENTERO, no solo esa línea.
+3. **Cada congelado terminado lleva `producto_padre_id` a la masa.** Es lo que
+   hace que `_es_ancestro_congelado` NO descuente la masa otra vez por la línea
+   de subreceta, que ya se descuenta por la cadena de padre. Sin el padre, la
+   masa se descuenta DOS veces por producción.
+
+**Sin tareas de calendario**, por pedido de Felipe ("no lo pongas por ahora").
+La producción se carga como extra, igual que Pizza y Pan Lomo.
+
+**El IVA de los dos nace al 21%** (el `server_default` de la columna) y hay que
+repasarlo antes de facturar: un brioche podría ser "factura de panadería" al
+10,5%, pero eso se afirma producto a producto desde `/admin/catalogo` y no lo
+decide un script.
+
+De paso, al verificar la resolución del catálogo entero salieron tres entradas
+que **no resuelven a ningún terminado**: "Masa Croissant" (22), "Masa Hojaldre"
+(23) y "Masa Medialunas" (24), que venden la masa cruda y solo tienen un
+congelado de `nivel="masa"`. Las tres están `disponible=False` y nunca se
+vendieron, así que es latente, no vivo — pero si alguien las enciende, el
+primer pedido que las lleve da 422.
+
+#### Por qué se vende por unidad y no por kilo
+
+**Es el producto más caro de la casa por kilo de masa, con diferencia**, y es
+el dato que contestaba la pregunta de Ema (*"hay que ver si lo vamos a poder
+vender"*):
 
 | Masa | $/kg de masa |
 |---|---:|
@@ -1123,25 +1176,31 @@ número real es algo más bajo y la distancia aún mayor.) La causa es una sola:
 **la manteca es el 67% del costo** — 1,6 kg sobre 4 kg de harina, el 40%, que
 es lo normal en un brioche pero no tiene nada que ver con un pan.
 
-De ahí sale que **por bollito se vende y por kilo no**:
+De ahí salió que **por unidad se vende y por kilo no**:
 
 | Rinde | u/lote | Costo/u | PVP ×3 |
 |---|---:|---:|---:|
-| Bollito 120 g crudo | 69 | 515,37 | **1.550** |
-| Bollito 100 g crudo | 83 | 428,44 | **1.290** |
-| Por kilo horneado (10% pérdida) | 7,49 kg | 4.748,98 | **14.250/kg** |
+| Burger 111 g crudo | 75 | 474,14 | **1.420** |
+| Molde 924 g crudo | 9 | 3.951,15 | **11.850** |
+| ~~Por kilo horneado (10% pérdida)~~ | 7,49 kg | 4.748,98 | ~~14.250/kg~~ |
 
-1.550 es exactamente lo que ya cuesta el Croissant y el Pan NY, y 1.290 cae
-entre Medialuna (1.110) y Croissant. En cambio 14.250/kg es **9× el Pan Blanco
-1kg** (1.590) y 6× el Pan Suizo: por kilo compite contra el pan y pierde,
-porque no es pan.
+El burger cae entre Medialuna (1.110) y Croissant (1.550), que es donde tiene
+que estar. En cambio 14.250/kg sería **9× el Pan Blanco 1kg** (1.590) y 6× el
+Pan Suizo: por kilo compite contra el pan y pierde, porque no es pan. Esa
+opción se descartó y por eso **no hay ningún producto de brioche vendido por
+peso** — a diferencia del Pan Francés, cuyo kilo sí era la unidad natural.
 
-Dos cosas sin medir cuando se cierre el rinde:
-- **La pérdida en horno.** Nadie pesó una hornada; el 10% de la tabla es el
-  mismo provisional que el Pan Francés. Solo afecta a la opción por kilo — el
-  bollito se pesa crudo, así que su costo no depende de esto.
-- **Los 120/100 g se asumieron CRUDOS**, que es como se bolea. Si eran el peso
-  horneado, son 62 y 74 bollitos por lote y el PVP sube a 1.720 y 1.440.
+Lo que sigue sin medir:
+- **La pérdida en horno.** Nadie pesó una hornada. Ya no está en el camino
+  crítico del precio, a diferencia del Pan Francés: las dos unidades se pesan
+  **crudas** (924 g y 111 g, la masa boleada), así que su costo no depende de
+  cuánta agua pierda. Solo haría falta el día que alguien quiera vender por
+  kilo.
+- **Que los 9 moldes y los 75 burgers sean exactos.** Son los números que dio
+  Felipe y cuadran con el lote al gramo (9 × 924 y 75 × 111 dan los 8,32 kg),
+  pero nadie ha contado una producción real. Si el rinde se mueve,
+  `porciones_por_lote` y `cantidad_por_padre` se mueven **juntos** (ver arriba)
+  y el PVP detrás.
 
 La levadura va al **1% sobre harina**, bajo para una masa tan enriquecida (el
 croissant va al 2,5%) y clavado al de Masa de Pan Francés. Es lo que decía la
